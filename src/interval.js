@@ -426,18 +426,19 @@ export default class Interval {
     if (!this.isValid) return [];
     const sorted = dateTimes
         .map(friendlyDateTime)
-        .filter((d) => this.contains(d))
-        .sort((a, b) => a.toMillis() - b.toMillis()),
+        .filter((d) => d.isValid && +d > +this.s && +d < +this.e)
+        .sort((a, b) => +a - +b),
       results = [];
-    let { s } = this,
-      i = 0;
+    let { s } = this;
 
-    while (s < this.e) {
-      const added = sorted[i] || this.e,
-        next = +added > +this.e ? this.e : added;
-      results.push(Interval.fromDateTimes(s, next));
-      s = next;
-      i += 1;
+    if (+s < +this.e) {
+      for (let i = 0; i < sorted.length; i++) {
+        const next = sorted[i];
+        if (+next === +s) continue;
+        results.push(Interval.fromDateTimes(s, next));
+        s = next;
+      }
+      results.push(Interval.fromDateTimes(s, this.e));
     }
 
     return results;
@@ -452,20 +453,30 @@ export default class Interval {
   splitBy(duration) {
     const dur = Duration.fromDurationLike(duration);
 
-    if (!this.isValid || !dur.isValid || !(dur.as("milliseconds") > 0)) {
+    if (!this.isValid || this.isEmpty() || !dur.isValid || !(dur.as("milliseconds") > 0)) {
       return [];
     }
 
     let { s } = this,
       idx = 1,
+      consecutiveSkips = 0,
       next;
 
     const results = [];
-    while (s < this.e) {
-      const added = this.start.plus(dur.mapUnits((x) => x * idx));
-      if (!added.isValid || +added <= +s) {
+    while (+s < +this.e) {
+      const added = this.s.plus(dur.mapUnits((x) => x * idx));
+      if (!added.isValid || +added < +s) {
         return [];
       }
+      if (+added === +s) {
+        consecutiveSkips += 1;
+        if (consecutiveSkips > 2) {
+          return [];
+        }
+        idx += 1;
+        continue;
+      }
+      consecutiveSkips = 0;
       next = +added > +this.e ? this.e : added;
       results.push(Interval.fromDateTimes(s, next));
       s = next;
@@ -481,8 +492,31 @@ export default class Interval {
    * @return {Array}
    */
   divideEqually(numberOfParts) {
-    if (!this.isValid || !Number.isFinite(numberOfParts) || numberOfParts <= 0) return [];
-    return this.splitBy(this.length() / numberOfParts).slice(0, numberOfParts);
+    if (
+      !this.isValid ||
+      this.isEmpty() ||
+      !Number.isSafeInteger(numberOfParts) ||
+      numberOfParts <= 0
+    ) {
+      return [];
+    }
+
+    const partMs = (+this.e - +this.s) / numberOfParts,
+      fracMs = Number.isInteger(+this.s) ? 0 : +this.s - +this.s.plus(0),
+      results = [];
+    let { s } = this;
+
+    for (let i = 1; i < numberOfParts; i++) {
+      const next = this.s.plus({ milliseconds: fracMs + partMs * i });
+      if (!next.isValid || +next <= +s || +next >= +this.e) {
+        return [];
+      }
+      results.push(Interval.fromDateTimes(s, next));
+      s = next;
+    }
+
+    results.push(Interval.fromDateTimes(s, this.e));
+    return results;
   }
 
   /**

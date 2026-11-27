@@ -110,29 +110,6 @@ export const DOCUMENTED_INTERVAL_SEMANTICS = Object.freeze({
  * both default mode and `--strict` permanently enforce zero regression!
  */
 export const TRACKED_INTERVAL_BUGS = Object.freeze({
-  // --- Planned Commit #17: Partitioning (splitBy / splitAt / divideEqually) ---
-  splitBy_aborts_on_skipped_day_collision: {
-    severity: "P0",
-    plannedCommit: "Commit #17",
-    method: "Interval#splitBy",
-    summary:
-      "splitBy({ days: 1 }) aborts and returns [] across 24h dateline-skip days (Pacific/Apia 2011-12-30, Pacific/Kiritimati 1994-12-31, Pacific/Kwajalein 1993-08-20).",
-  },
-  splitAt_emits_empty_chunk_on_start_or_duplicate: {
-    severity: "P1",
-    plannedCommit: "Commit #17",
-    method: "Interval#splitAt",
-    summary:
-      "splitAt() emits spurious empty [t,t) chunks when given interval.start or duplicate instants.",
-  },
-  divideEqually_non_integer_n_drops_tail: {
-    severity: "P1",
-    plannedCommit: "Commit #17",
-    method: "Interval#divideEqually",
-    summary:
-      "divideEqually(nonInteger) silently drops the trailing partial chunk via .slice(0, numberOfParts).",
-  },
-
   // --- Planned Commit #18: Calendar counting (Interval#count) ---
   count_cross_zone_zero_or_negative: {
     severity: "P0",

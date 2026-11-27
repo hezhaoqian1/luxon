@@ -6,8 +6,98 @@ import Invalid from "./impl/invalid.js";
 import Formatter from "./impl/formatter.js";
 import * as Formats from "./impl/formats.js";
 import { parseISOIntervalEnd } from "./impl/regexParser.js";
+import { floorMod } from "./impl/util.js";
 
 const INVALID = "Invalid Interval";
+const MINUTE_MS = 60000;
+const HOUR_MS = 3600000;
+const DAY_MS = 86400000;
+const MAX_DATE = 8640000000000000;
+const OFFSET_PROBE_STEP_MS = 5 * DAY_MS;
+const MAX_SUBDAY_SCAN_SPAN_MS = 200 * 365 * DAY_MS;
+// Last sub-minute offset in IANA tzdb ended in 1972 (Africa/Monrovia).
+const SUBMINUTE_OFFSET_CUTOFF_TS = 94694400000; // 1973-01-01T00:00:00.000Z
+
+// Howard Hinnant's proleptic Gregorian civil_from_days:
+// maps integer day number since 1970-01-01 to { year, month } without Date.UTC.
+function civilYearMonthFromDayNumber(z) {
+  const zz = z + 719468;
+  const era = Math.floor(zz / 146097);
+  const doe = zz - era * 146097;
+  const yoe = Math.floor(
+    (doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365
+  );
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const month = mp + (mp < 10 ? 3 : -9);
+  const year = y + (month <= 2 ? 1 : 0);
+  return { year, month };
+}
+
+// Count distinct local (unitSlot, offset) buckets touched by [firstTs, lastTs] in zone.
+function countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, unitMs) {
+  const firstOMs = Math.round(firstO * MINUTE_MS);
+  if (zone.isUniversal || lastTs - firstTs > MAX_SUBDAY_SCAN_SPAN_MS) {
+    return Math.floor((lastTs + firstOMs) / unitMs) - Math.floor((firstTs + firstOMs) / unitMs) + 1;
+  }
+
+  let total = 0;
+  let segStart = firstTs;
+  let cursor = firstTs;
+  let curO = firstO;
+
+  while (segStart <= lastTs) {
+    let probe = Math.min(lastTs, cursor + OFFSET_PROBE_STEP_MS);
+    let probeO = zone.offset(probe);
+    if (Number.isNaN(probeO) && probe > MAX_DATE - DAY_MS) {
+      if (probe - DAY_MS > cursor) {
+        probe -= DAY_MS;
+        probeO = zone.offset(probe);
+      } else {
+        probeO = curO;
+      }
+    }
+    if (Number.isNaN(probeO)) {
+      return NaN;
+    }
+
+    if (probeO === curO) {
+      if (probe === lastTs) {
+        const curOMs = Math.round(curO * MINUTE_MS);
+        total +=
+          Math.floor((lastTs + curOMs) / unitMs) - Math.floor((segStart + curOMs) / unitMs) + 1;
+        break;
+      }
+      cursor = probe;
+    } else {
+      let lo = cursor;
+      let hi = probe;
+      while (hi - lo > 1) {
+        const mid = lo + Math.floor((hi - lo) / 2);
+        const midO = zone.offset(mid);
+        if (Number.isNaN(midO)) {
+          return NaN;
+        }
+        if (midO === curO) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      const curOMs = Math.round(curO * MINUTE_MS);
+      total += Math.floor((lo + curOMs) / unitMs) - Math.floor((segStart + curOMs) / unitMs) + 1;
+      segStart = hi;
+      cursor = hi;
+      curO = zone.offset(hi);
+      if (Number.isNaN(curO)) {
+        return NaN;
+      }
+    }
+  }
+
+  return total;
+}
 
 // checks if the start is equal to or before the end
 function validateStartEnd(start, end) {
@@ -318,41 +408,88 @@ export default class Interval {
   count(unit = "milliseconds", opts) {
     if (!this.isValid) return NaN;
     const normalizedUnit = Duration.normalizeUnit(unit);
-    const start = this.start.startOf(normalizedUnit, opts);
-    let end;
-    if (opts && opts.useLocaleWeeks) {
-      const reconfigureOpts = { locale: start.locale };
-      if (start.loc.weekSettings) {
-        reconfigureOpts.weekSettings = start.loc.weekSettings;
-      } else if (this.end.loc.weekSettings) {
-        reconfigureOpts.weekSettings = start.loc.getWeekSettings();
+    if (this.isEmpty()) return 0;
+
+    const firstTs = Math.floor(this.s.ts);
+    const lastTs = Math.max(firstTs, Math.ceil(this.e.ts) - 1);
+
+    if (normalizedUnit === "milliseconds") {
+      return lastTs - firstTs + 1;
+    }
+    if (normalizedUnit === "seconds") {
+      return Math.floor(lastTs / 1000) - Math.floor(firstTs / 1000) + 1;
+    }
+
+    const zone = this.s.zone;
+    let firstO = firstTs === this.s.ts ? this.s.o : zone.offset(firstTs);
+    if (Number.isNaN(firstO)) {
+      firstO = this.s.o;
+    }
+
+    if (normalizedUnit === "minutes") {
+      const firstOMs = Math.round(firstO * MINUTE_MS);
+      if (
+        zone.isUniversal ||
+        ((zone.type === "iana" || zone.type === "system") &&
+          firstTs >= SUBMINUTE_OFFSET_CUTOFF_TS &&
+          firstOMs % MINUTE_MS === 0)
+      ) {
+        return (
+          Math.floor((lastTs + firstOMs) / MINUTE_MS) -
+          Math.floor((firstTs + firstOMs) / MINUTE_MS) +
+          1
+        );
       }
-      end = this.end.reconfigure(reconfigureOpts);
-    } else {
-      end = this.end;
-    }
-    end = end.startOf(normalizedUnit, opts);
-
-    let diffValue;
-    if (
-      start.zone.equals(end.zone) &&
-      (normalizedUnit === "years" ||
-        normalizedUnit === "quarters" ||
-        normalizedUnit === "months" ||
-        normalizedUnit === "weeks" ||
-        normalizedUnit === "days")
-    ) {
-      const startWall = start.toUTC(0, { keepLocalTime: true }).startOf("day");
-      const endWall = end.toUTC(0, { keepLocalTime: true }).startOf("day");
-      diffValue =
-        startWall.isValid && endWall.isValid
-          ? endWall.diff(startWall, normalizedUnit).get(normalizedUnit)
-          : end.diff(start, normalizedUnit).get(normalizedUnit);
-    } else {
-      diffValue = end.diff(start, normalizedUnit).get(normalizedUnit);
+      return countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, MINUTE_MS);
     }
 
-    return Math.floor(diffValue) + (end.valueOf() !== this.end.valueOf());
+    if (normalizedUnit === "hours") {
+      return countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, HOUR_MS);
+    }
+
+    let lastO;
+    if (lastTs === firstTs || zone.isUniversal) {
+      lastO = firstO;
+    } else {
+      lastO = zone.offset(lastTs);
+      if (Number.isNaN(lastO) && lastTs > MAX_DATE - DAY_MS) {
+        lastO = zone.offset(lastTs - DAY_MS);
+      }
+      if (Number.isNaN(lastO)) {
+        return NaN;
+      }
+    }
+
+    const d1 = Math.floor((firstTs + Math.round(firstO * MINUTE_MS)) / DAY_MS);
+    const d2 = Math.floor((lastTs + Math.round(lastO * MINUTE_MS)) / DAY_MS);
+
+    if (normalizedUnit === "days") {
+      return d2 - d1 + 1;
+    }
+    if (normalizedUnit === "weeks") {
+      const startOfWeek = opts && opts.useLocaleWeeks ? this.s.loc.getStartOfWeek() : 1;
+      const w1 = d1 - floorMod(d1 + 4 - startOfWeek, 7);
+      const w2 = d2 - floorMod(d2 + 4 - startOfWeek, 7);
+      return (w2 - w1) / 7 + 1;
+    }
+
+    const c1 = civilYearMonthFromDayNumber(d1);
+    const c2 = civilYearMonthFromDayNumber(d2);
+
+    if (normalizedUnit === "months") {
+      return c2.year * 12 + c2.month - (c1.year * 12 + c1.month) + 1;
+    }
+    if (normalizedUnit === "quarters") {
+      return (
+        c2.year * 4 +
+        Math.floor((c2.month - 1) / 3) -
+        (c1.year * 4 + Math.floor((c1.month - 1) / 3)) +
+        1
+      );
+    }
+
+    // years
+    return c2.year - c1.year + 1;
   }
 
   /**

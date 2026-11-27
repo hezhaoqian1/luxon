@@ -54,10 +54,10 @@ describe("Interval#count, DateTime#toRelativeCalendar, and DateTime#hasSame DST 
             })
           ).toBe(2);
 
-          // Cross-zone endpoints (+14:00 -> -11:00, valid 1h interval) must not return negative count
+          // Cross-zone endpoints (+14:00 -> -11:00, valid 1h interval): Commit #18 projects end into start.zone
           const czStart = DateTime.fromISO("2024-01-02T00:00:00+14:00", { setZone: true });
           const czEnd = DateTime.fromISO("2024-01-01T00:00:00-11:00", { setZone: true });
-          expect(Interval.fromDateTimes(czStart, czEnd).count("days")).toBe(0);
+          expect(Interval.fromDateTimes(czStart, czEnd).count("days")).toBe(1);
         });
       });
 

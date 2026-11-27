@@ -57,29 +57,30 @@ export const DOCUMENTED_INTERVAL_SEMANTICS = Object.freeze({
   engulfs_empty_uses_endpoint_bounds: {
     status: "documented-intentional",
     method: "Interval#engulfs",
-    docRef: "src/interval.js:507-515; test/interval/many.test.js:220-236",
+    docRef: "src/interval.js:689-697 (JSDoc L690); test/interval/many.test.js:220-236",
     reason:
-      "engulfs() checks endpoint bounds (this.s <= other.s && this.e >= other.e), so an external empty interval [t,t) outside [s,e] returns false rather than pure set inclusion (∅ ⊆ A). Note: JSDoc L508 ('intersect equals other') holds strictly for non-empty intervals.",
+      "engulfs() checks endpoint bounds (this.s <= other.s && this.e >= other.e), so an external empty interval [t,t) outside [s,e] returns false rather than pure set inclusion (∅ ⊆ A). Note: JSDoc L690 ('intersect ... is equal to the other Interval') holds strictly for non-empty intervals.",
   },
   xor_unique_coverage_vs_parity_xor: {
     status: "documented-intentional",
     method: "Interval.xor",
     docRef:
-      "src/interval.js:593-628 (JSDoc L593-597); test/interval/many.test.js:158-167 (esp. L164)",
+      "src/interval.js:785-820 (JSDoc L785-789); test/interval/many.test.js:158-167 (esp. L164)",
     reason:
       "Luxon defines Interval.xor as spans covered by EXACTLY ONE input interval (count === 1), not n-ary boolean parity symmetric difference (count % 2 === 1).",
   },
   merge_preserves_isolated_empty_interval: {
     status: "documented-intentional",
     method: "Interval.merge",
-    docRef: "src/interval.js:562-591; test/interval/many.test.js:93-111",
+    docRef: "src/interval.js:754-783 (JSDoc L754-762); test/interval/many.test.js:93-111",
     reason:
       "Interval.merge preserves an isolated empty interval [t,t) that neither overlaps nor abuts any non-empty interval rather than discarding empty intervals as ∅.",
   },
   count_days_counts_skipped_dateline_date: {
     status: "documented-intentional",
     method: "Interval#count",
-    docRef: "src/interval.js:299-346; test/interval/info.test.js:37-70",
+    docRef:
+      "src/interval.js:399-493 (JSDoc L399-407; days L463-468); test/interval/info.test.js:37-70",
     reason:
       "Across a 24-hour dateline skip (e.g. Pacific/Apia skipping 2011-12-30), proleptic Gregorian wall-date diff counts 3 calendar dates (Dec 29..Dec 31) even though only 2 local dates existed.",
   },
@@ -89,57 +90,27 @@ export const DOCUMENTED_INTERVAL_SEMANTICS = Object.freeze({
     status: "documented-intentional",
     method: "Interval#divideEqually",
     docRef:
-      "src/interval.js:468-476; src/datetime.js:191-226 (L220); test/interval/many.test.js:399-403",
+      "src/interval.js:626-657 (JSDoc L626-630); src/datetime.js:191-226 (L220); test/interval/many.test.js:399-403",
     reason:
-      "divideEqually(n) delegates to splitBy(this.length() / n) and DateTime#plus adds fractional milliseconds directly without integer rounding, matching existing upstream tests (e.g. 7 min / 17).",
+      "divideEqually(n) computes partMs = (+this.e - +this.s) / n and steps via DateTime#plus({ milliseconds: fracMs + partMs * i }), which adds fractional milliseconds directly without integer rounding, matching existing upstream tests (e.g. 7 min / 17).",
   },
   splitBy_sub_ms_produces_fractional_timestamps: {
     status: "documented-intentional",
     method: "Interval#splitBy",
-    docRef: "src/interval.js:442-466; src/datetime.js:191-226 (L220)",
+    docRef: "src/interval.js:584-624 (JSDoc L584-589); src/datetime.js:191-226 (L220)",
     reason:
       "DateTime#plus preserves floating-point millisecond offsets (e.g. { milliseconds: 0.4 }), so sub-millisecond splitBy steps yield non-integer DateTime timestamps.",
   },
 });
 
 /**
- * Confirmed Interval bugs currently present on master, scheduled for
- * systematic elimination across Commits #16, #17, and #18.
+ * Confirmed Interval bugs tracked for remediation.
  *
- * Once each commit lands, REMOVE its entries from TRACKED_INTERVAL_BUGS so
- * both default mode and `--strict` permanently enforce zero regression!
+ * All 17 originally tracked Interval bugs across Commits #16 (10), #17 (3),
+ * and #18 (4) have been fixed and permanently removed from this registry.
+ * Both default mode and `--strict` now enforce 0 open Interval bugs.
  */
-export const TRACKED_INTERVAL_BUGS = Object.freeze({
-  // --- Planned Commit #18: Calendar counting (Interval#count) ---
-  count_cross_zone_zero_or_negative: {
-    severity: "P0",
-    plannedCommit: "Commit #18",
-    method: "Interval#count",
-    summary:
-      "Interval#count() on cross-zone endpoints compares end in end.zone against start in start.zone without aligning zones, returning 0 or negative counts.",
-  },
-  count_hours_violates_monotonicity: {
-    severity: "P0",
-    plannedCommit: "Commit #18",
-    method: "Interval#count",
-    summary:
-      "Interval#count('hours') violates subset monotonicity (A ⊂ B yet count(A) > count(B)) on 30-min DST transitions (Australia/Lord_Howe).",
-  },
-  count_hours_dst_fold_mismatch: {
-    severity: "P1",
-    plannedCommit: "Commit #18",
-    method: "Interval#count",
-    summary:
-      "Interval#count('hours') miscounts across DST fall-back folds (undercounts 1.5h dual-hour spans as 1; overcounts 30-min second-fold spans as 2).",
-  },
-  count_empty_interval_inconsistent: {
-    severity: "P1",
-    plannedCommit: "Commit #18",
-    method: "Interval#count",
-    summary:
-      "Empty interval [t,t).count(unit) inconsistently returns 0 on unit boundaries / milliseconds but 1 mid-unit.",
-  },
-});
+export const TRACKED_INTERVAL_BUGS = Object.freeze({});
 
 export function lookupIntervalPolicy(id) {
   if (DOCUMENTED_INTERVAL_SEMANTICS[id]) {

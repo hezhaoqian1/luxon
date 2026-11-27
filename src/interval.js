@@ -215,13 +215,23 @@ export default class Interval {
       }
 
       if (startIsValid) {
-        const dur = Duration.fromISO(e, opts);
-        if (dur.isValid) {
+        let dur;
+        try {
+          dur = Duration.fromISO(e, opts);
+        } catch (err) {
+          dur = null;
+        }
+        if (dur && dur.isValid) {
           return Interval.after(start, dur);
         }
       } else if (endIsValid) {
-        const dur = Duration.fromISO(s, opts);
-        if (dur.isValid) {
+        let dur;
+        try {
+          dur = Duration.fromISO(s, opts);
+        } catch (err) {
+          dur = null;
+        }
+        if (dur && dur.isValid) {
           return Interval.before(end, dur);
         }
       }
@@ -260,7 +270,7 @@ export default class Interval {
    * @type {DateTime}
    */
   get lastDateTime() {
-    return this.isValid ? (this.e ? this.e.minus(1) : null) : null;
+    return this.isValid ? (this.e && !this.isEmpty() ? this.e.minus(1) : null) : null;
   }
 
   /**
@@ -362,7 +372,7 @@ export default class Interval {
    * @return {boolean}
    */
   isEmpty() {
-    return this.s.valueOf() === this.e.valueOf();
+    return this.isValid && this.s.valueOf() === this.e.valueOf();
   }
 
   /**
@@ -481,7 +491,8 @@ export default class Interval {
    * @return {boolean}
    */
   overlaps(other) {
-    return this.e > other.s && this.s < other.e;
+    if (!this.isValid || !other || !other.isValid) return false;
+    return !this.isEmpty() && !other.isEmpty() && this.e > other.s && this.s < other.e;
   }
 
   /**
@@ -490,7 +501,7 @@ export default class Interval {
    * @return {boolean}
    */
   abutsStart(other) {
-    if (!this.isValid) return false;
+    if (!this.isValid || !other || !other.isValid) return false;
     return +this.e === +other.s;
   }
 
@@ -500,7 +511,7 @@ export default class Interval {
    * @return {boolean}
    */
   abutsEnd(other) {
-    if (!this.isValid) return false;
+    if (!this.isValid || !other || !other.isValid) return false;
     return +other.e === +this.s;
   }
 
@@ -510,7 +521,7 @@ export default class Interval {
    * @return {boolean}
    */
   engulfs(other) {
-    if (!this.isValid) return false;
+    if (!this.isValid || !other || !other.isValid) return false;
     return this.s <= other.s && this.e >= other.e;
   }
 
@@ -520,7 +531,7 @@ export default class Interval {
    * @return {boolean}
    */
   equals(other) {
-    if (!this.isValid || !other.isValid) {
+    if (!this.isValid || !other || !other.isValid) {
       return false;
     }
 
@@ -536,6 +547,11 @@ export default class Interval {
    */
   intersection(other) {
     if (!this.isValid) return this;
+    if (!other || !other.isValid) {
+      return other && other.isLuxonInterval
+        ? other
+        : Interval.invalid("missing or invalid interval");
+    }
     const s = this.s > other.s ? this.s : other.s,
       e = this.e < other.e ? this.e : other.e;
 
@@ -554,6 +570,11 @@ export default class Interval {
    */
   union(other) {
     if (!this.isValid) return this;
+    if (!other || !other.isValid) {
+      return other && other.isLuxonInterval
+        ? other
+        : Interval.invalid("missing or invalid interval");
+    }
     const s = this.s < other.s ? this.s : other.s,
       e = this.e > other.e ? this.e : other.e;
     return Interval.fromDateTimes(s, e);
@@ -570,13 +591,13 @@ export default class Interval {
    */
   static merge(intervals) {
     const [found, final] = intervals
-      .slice()
-      .sort((a, b) => a.s - b.s)
+      .filter((i) => i && i.isValid)
+      .sort((a, b) => a.s - b.s || a.e - b.e)
       .reduce(
         ([sofar, current], item) => {
           if (!current) {
             return [sofar, item];
-          } else if (current.overlaps(item) || current.abutsStart(item)) {
+          } else if (current.overlaps(item) || current.abutsStart(item) || current.engulfs(item)) {
             return [sofar, current.union(item)];
           } else {
             return [sofar.concat([current]), item];
@@ -764,6 +785,7 @@ export default class Interval {
    * @example Interval.fromDateTimes(dt1, dt2).mapEndpoints(endpoint => endpoint.plus({ hours: 2 }))
    */
   mapEndpoints(mapFn) {
+    if (!this.isValid) return this;
     return Interval.fromDateTimes(mapFn(this.s), mapFn(this.e));
   }
 }

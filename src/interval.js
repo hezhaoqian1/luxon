@@ -25,6 +25,37 @@ function validateStartEnd(start, end) {
   }
 }
 
+function splitISOInterval(text) {
+  if (typeof text !== "string") {
+    return [null, null];
+  }
+
+  let depth = 0;
+  let slashIndex = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "[") {
+      depth++;
+    } else if (ch === "]") {
+      if (depth === 0) {
+        return [null, null];
+      }
+      depth--;
+    } else if (ch === "/" && depth === 0) {
+      if (slashIndex !== -1) {
+        return [null, null];
+      }
+      slashIndex = i;
+    }
+  }
+
+  if (depth !== 0 || slashIndex <= 0 || slashIndex === text.length - 1) {
+    return [null, null];
+  }
+
+  return [text.slice(0, slashIndex), text.slice(slashIndex + 1)];
+}
+
 /**
  * An Interval object represents a half-open interval of time, where each endpoint is a {@link DateTime}. Conceptually, it's a container for those two endpoints, accompanied by methods for creating, parsing, interrogating, comparing, transforming, and formatting them.
  *
@@ -136,7 +167,7 @@ export default class Interval {
    */
   static fromISO(text, opts) {
     const { zone, setZone, ...restOpts } = opts || {};
-    const [s, e] = (text || "").split("/", 2);
+    const [s, e] = splitISOInterval(text);
     if (s && e) {
       let start, startIsValid;
       try {
@@ -384,7 +415,7 @@ export default class Interval {
   splitBy(duration) {
     const dur = Duration.fromDurationLike(duration);
 
-    if (!this.isValid || !dur.isValid || dur.as("milliseconds") === 0) {
+    if (!this.isValid || !dur.isValid || !(dur.as("milliseconds") > 0)) {
       return [];
     }
 
@@ -395,6 +426,9 @@ export default class Interval {
     const results = [];
     while (s < this.e) {
       const added = this.start.plus(dur.mapUnits((x) => x * idx));
+      if (!added.isValid || +added <= +s) {
+        return [];
+      }
       next = +added > +this.e ? this.e : added;
       results.push(Interval.fromDateTimes(s, next));
       s = next;
@@ -410,7 +444,7 @@ export default class Interval {
    * @return {Array}
    */
   divideEqually(numberOfParts) {
-    if (!this.isValid) return [];
+    if (!this.isValid || !Number.isFinite(numberOfParts) || numberOfParts <= 0) return [];
     return this.splitBy(this.length() / numberOfParts).slice(0, numberOfParts);
   }
 
@@ -509,6 +543,7 @@ export default class Interval {
    */
   static merge(intervals) {
     const [found, final] = intervals
+      .slice()
       .sort((a, b) => a.s - b.s)
       .reduce(
         ([sofar, current], item) => {
@@ -537,12 +572,16 @@ export default class Interval {
     let start = null,
       currentCount = 0;
     const results = [],
-      ends = intervals.map((i) => [
-        { time: i.s, type: "s" },
-        { time: i.e, type: "e" },
-      ]),
-      flattened = Array.prototype.concat(...ends),
-      arr = flattened.sort((a, b) => a.time - b.time);
+      flattened = [];
+
+    for (let idx = 0; idx < intervals.length; idx++) {
+      const i = intervals[idx];
+      if (i && i.isValid) {
+        flattened.push({ time: i.s, type: "s" }, { time: i.e, type: "e" });
+      }
+    }
+
+    const arr = flattened.sort((a, b) => a.time - b.time);
 
     for (const i of arr) {
       currentCount += i.type === "s" ? 1 : -1;
@@ -567,6 +606,7 @@ export default class Interval {
    * @return {Array}
    */
   difference(...intervals) {
+    if (!this.isValid) return [];
     return Interval.xor([this].concat(intervals))
       .map((i) => this.intersection(i))
       .filter((i) => i && !i.isEmpty());

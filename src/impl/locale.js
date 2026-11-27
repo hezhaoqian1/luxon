@@ -492,7 +492,8 @@ export default class Locale {
       // Workaround for "ja" locale: formatToParts does not label all parts of the month
       // as "month" and for this locale there is no difference between "format" and "non-format".
       // As such, just use format() instead of formatToParts() and take the whole string
-      const monthSpecialCase = this.intl === "ja" || this.intl.startsWith("ja-");
+      const intlLower = this.intl.toLowerCase();
+      const monthSpecialCase = intlLower === "ja" || intlLower.startsWith("ja-");
       format &= !monthSpecialCase;
       const intl = format ? { month: length, day: "numeric" } : { month: length },
         formatStr = format ? "format" : "standalone";

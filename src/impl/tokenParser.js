@@ -502,9 +502,44 @@ export function formatOptsToTokens(formatOpts, locale) {
     return null;
   }
 
+  const dummy = getDummyDateTime();
   const formatter = Formatter.create(locale, formatOpts);
-  const df = formatter.dtFormatter(getDummyDateTime());
+  const df = formatter.dtFormatter(dummy);
   const parts = df.formatToParts();
   const resolvedOpts = df.resolvedOptions();
-  return parts.map((p) => tokenForPart(p, formatOpts, resolvedOpts));
+  const tokens = [];
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    tokens.push(tokenForPart(part, formatOpts, resolvedOpts));
+
+    if (
+      part.type === "month" &&
+      (formatOpts.month === "short" || formatOpts.month === "long") &&
+      i + 1 < parts.length &&
+      parts[i + 1].type === "literal"
+    ) {
+      const months = locale.months(formatOpts.month, true);
+      const monthLabel = months && months[dummy.month - 1];
+      if (
+        monthLabel &&
+        monthLabel.length > part.value.length &&
+        monthLabel.startsWith(part.value)
+      ) {
+        const suffix = monthLabel.slice(part.value.length);
+        const nextVal = parts[i + 1].value;
+        if (nextVal.startsWith(suffix)) {
+          const remainder = nextVal.slice(suffix.length);
+          i++;
+          if (remainder.length > 0) {
+            tokens.push(
+              tokenForPart({ type: "literal", value: remainder }, formatOpts, resolvedOpts)
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return tokens;
 }

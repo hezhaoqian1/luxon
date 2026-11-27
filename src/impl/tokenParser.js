@@ -444,47 +444,23 @@ function getDummyDateTime() {
   return dummyDateTimeCache;
 }
 
-function maybeExpandMacroToken(token, getSystemLocale) {
+function maybeExpandMacroToken(token, locale) {
   if (token.literal) {
-    return null;
+    return token;
   }
 
   const formatOpts = Formatter.macroTokenToFormatOpts(token.val);
-  if (!formatOpts) {
-    return null;
-  }
-
-  const tokens = formatOptsToTokens(formatOpts, getSystemLocale());
+  const tokens = formatOptsToTokens(formatOpts, locale);
 
   if (tokens == null || tokens.includes(undefined)) {
-    return null;
+    return token;
   }
 
   return tokens;
 }
 
 export function expandMacroTokens(tokens, locale) {
-  let systemLoc = null;
-  const getSystemLocale = () => {
-    if (systemLoc === null) {
-      systemLoc = locale.redefaultToSystem();
-    }
-    return systemLoc;
-  };
-
-  const expanded = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    const subTokens = maybeExpandMacroToken(token, getSystemLocale);
-    if (subTokens) {
-      for (let j = 0; j < subTokens.length; j++) {
-        expanded.push(subTokens[j]);
-      }
-    } else {
-      expanded.push(token);
-    }
-  }
-  return expanded;
+  return Array.prototype.concat(...tokens.map((t) => maybeExpandMacroToken(t, locale)));
 }
 
 /**
@@ -495,32 +471,8 @@ export class TokenParser {
   constructor(locale, format) {
     this.locale = locale;
     this.format = format;
-    const rawTokens = Formatter.parseFormat(format);
-    this.tokens = [];
-    this.units = [];
-    let systemLoc = null;
-    const getSystemLocale = () => {
-      if (systemLoc === null) {
-        systemLoc = locale.redefaultToSystem();
-      }
-      return systemLoc;
-    };
-
-    for (let i = 0; i < rawTokens.length; i++) {
-      const token = rawTokens[i];
-      const subTokens = maybeExpandMacroToken(token, getSystemLocale);
-      if (subTokens) {
-        for (let j = 0; j < subTokens.length; j++) {
-          const subToken = subTokens[j];
-          this.tokens.push(subToken);
-          this.units.push(unitForToken(subToken, systemLoc));
-        }
-      } else {
-        this.tokens.push(token);
-        this.units.push(unitForToken(token, locale));
-      }
-    }
-
+    this.tokens = expandMacroTokens(Formatter.parseFormat(format), locale);
+    this.units = this.tokens.map((t) => unitForToken(t, locale));
     this.disqualifyingUnit = this.units.find((t) => t.invalidReason);
 
     if (!this.disqualifyingUnit) {

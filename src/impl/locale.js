@@ -99,12 +99,12 @@ function parseLocaleString(localeStr) {
   // private subtags and unicode subtags have ordering requirements,
   // and we're not properly parsing this, so just strip out the
   // private ones if they exist.
-  const xIndex = localeStr.indexOf("-x-");
+  const xIndex = localeStr.search(/-x-/i);
   if (xIndex !== -1) {
     localeStr = localeStr.substring(0, xIndex);
   }
 
-  const uIndex = localeStr.indexOf("-u-");
+  const uIndex = localeStr.search(/-u-/i);
   if (uIndex === -1) {
     return [localeStr];
   } else {
@@ -125,22 +125,79 @@ function parseLocaleString(localeStr) {
 }
 
 function intlConfigString(localeStr, numberingSystem, outputCalendar) {
-  if (outputCalendar || numberingSystem) {
-    if (!localeStr.includes("-u-")) {
-      localeStr += "-u";
-    }
-
-    if (outputCalendar) {
-      localeStr += `-ca-${outputCalendar}`;
-    }
-
-    if (numberingSystem) {
-      localeStr += `-nu-${numberingSystem}`;
-    }
-    return localeStr;
-  } else {
+  if (!outputCalendar && !numberingSystem) {
     return localeStr;
   }
+
+  const subtags = localeStr.split("-");
+  if (subtags[0].toLowerCase() === "x") {
+    return localeStr;
+  }
+
+  let uIdx = -1;
+  let xIdx = -1;
+  for (let i = 1; i < subtags.length; i++) {
+    const lower = subtags[i].toLowerCase();
+    if (lower === "x") {
+      xIdx = i;
+      break;
+    }
+    if (lower === "u") {
+      uIdx = i;
+      break;
+    }
+  }
+
+  if (uIdx === -1) {
+    const ext = ["u"];
+    if (outputCalendar) {
+      ext.push("ca", outputCalendar);
+    }
+    if (numberingSystem) {
+      ext.push("nu", numberingSystem);
+    }
+    if (xIdx === -1) {
+      return `${localeStr}-${ext.join("-")}`;
+    }
+    return [...subtags.slice(0, xIdx), ...ext, ...subtags.slice(xIdx)].join("-");
+  }
+
+  // Scope stripping strictly to the -u- extension (stops at next 1-char singleton or end).
+  let uEnd = uIdx + 1;
+  while (uEnd < subtags.length && subtags[uEnd].length > 1) {
+    uEnd++;
+  }
+
+  const uSubtags = [];
+  let i = uIdx + 1;
+  // Preserve any leading Unicode attributes (>= 3 chars before the first 2-char key).
+  while (i < uEnd && subtags[i].length > 2) {
+    uSubtags.push(subtags[i]);
+    i++;
+  }
+  while (i < uEnd) {
+    const keyLower = subtags[i].toLowerCase();
+    const skip = (outputCalendar && keyLower === "ca") || (numberingSystem && keyLower === "nu");
+    let next = i + 1;
+    while (next < uEnd && subtags[next].length > 2) {
+      next++;
+    }
+    if (!skip) {
+      for (let j = i; j < next; j++) {
+        uSubtags.push(subtags[j]);
+      }
+    }
+    i = next;
+  }
+
+  if (outputCalendar) {
+    uSubtags.push("ca", outputCalendar);
+  }
+  if (numberingSystem) {
+    uSubtags.push("nu", numberingSystem);
+  }
+
+  return [...subtags.slice(0, uIdx), "u", ...uSubtags, ...subtags.slice(uEnd)].join("-");
 }
 
 function mapMonths(f) {

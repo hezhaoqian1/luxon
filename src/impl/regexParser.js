@@ -75,6 +75,9 @@ function simpleParse(...keys) {
 // ISO and SQL parsing
 const offsetRegex = /(?:([Zz])|([+-]\d\d)(?::?(\d\d))?)/;
 const isoExtendedZone = `(?:${offsetRegex.source}?(?:\\[(${ianaRegex.source})\\])?)?`;
+const isoRequiredExtendedZone = RegExp(
+  `(?=.)${offsetRegex.source}?(?:\\[(${ianaRegex.source})\\])?`
+);
 const isoTimeBaseRegex = /(\d\d)(?::?(\d\d)(?::?(\d\d)(?:[.,](\d{1,30}))?)?)?/;
 const isoTimeRegex = RegExp(`${isoTimeBaseRegex.source}${isoExtendedZone}`);
 const isoTimeExtensionRegex = RegExp(`(?:[Tt]${isoTimeRegex.source})?`);
@@ -262,6 +265,7 @@ function extractASCII(match) {
 }
 
 const isoYmdWithTimeExtensionRegex = combineRegexes(isoYmdRegex, isoTimeExtensionRegex);
+const isoYmdWithZoneRegex = combineRegexes(isoYmdRegex, isoRequiredExtendedZone);
 const isoWeekWithTimeExtensionRegex = combineRegexes(isoWeekRegex, isoTimeExtensionRegex);
 const isoOrdinalWithTimeExtensionRegex = combineRegexes(isoOrdinalRegex, isoTimeExtensionRegex);
 const isoTimeCombinedRegex = combineRegexes(isoTimeRegex);
@@ -272,6 +276,7 @@ const extractISOYmdTimeAndOffset = combineExtractors(
   extractISOOffset,
   extractIANAZone
 );
+const extractISOYmdAndOffset = combineExtractors(extractISOYmd, extractISOOffset, extractIANAZone);
 const extractISOWeekTimeAndOffset = combineExtractors(
   extractISOWeekData,
   extractISOTime,
@@ -298,6 +303,7 @@ export function parseISODate(s) {
   return parse(
     s,
     [isoYmdWithTimeExtensionRegex, extractISOYmdTimeAndOffset],
+    [isoYmdWithZoneRegex, extractISOYmdAndOffset],
     [isoWeekWithTimeExtensionRegex, extractISOWeekTimeAndOffset],
     [isoOrdinalWithTimeExtensionRegex, extractISOOrdinalDateAndTime],
     [isoTimeCombinedRegex, extractISOTimeAndOffset]
@@ -331,6 +337,7 @@ export function parseISOIntervalEnd(s) {
     s,
     [isoIntervalEndDateTime, extractISOIntervalPartialDateAndTime],
     [isoYmdWithTimeExtensionRegex, extractISOYmdTimeAndOffset],
+    [isoYmdWithZoneRegex, extractISOYmdAndOffset],
     [isoWeekWithTimeExtensionRegex, extractISOWeekTimeAndOffset],
     [isoOrdinalWithTimeExtensionRegex, extractISOOrdinalDateAndTime],
     [isoTimeCombinedRegex, extractISOTimeAndOffset]

@@ -17,59 +17,68 @@
  */
 
 export const DOCUMENTED_DIVERGENCES = Object.freeze({
-  // --- DST fold disambiguation (docs/zones.md#ambiguous-times, DECISIONS.md 2026-11-28) ---
+  // --- DST fold disambiguation (docs/zones.md#ambiguous-times L245-L259, DECISIONS.md 2026-11-28) ---
   "creation:fromObject:fold-disambiguation-later": {
     status: "documented-intentional",
-    decisionRef: "docs/zones.md#ambiguous-times",
+    docRef: "docs/zones.md#ambiguous-times (L245-L259)",
+    decisionRef: "DECISIONS.md (2026-11-28)",
     preliminaryVerdict: "文档有意差异 (docs/zones.md#ambiguous-times)",
     reason:
       "Luxon explicitly documents that ambiguous (fall-back fold) local times have undefined disambiguation and may resolve to the later valid occurrence instead of Temporal's 'compatible' (earlier) occurrence.",
   },
   "creation:fromISO:no-offset-fold-disambiguation-later": {
     status: "documented-intentional",
-    decisionRef: "docs/zones.md#ambiguous-times",
+    docRef: "docs/zones.md#ambiguous-times (L245-L259) & docs/parsing.md#iso-8601 (L49)",
+    decisionRef: "DECISIONS.md (2026-11-28)",
     preliminaryVerdict: "文档有意差异 (docs/zones.md#ambiguous-times)",
     reason:
       "ISO strings with [IANA] but no numeric offset delegate to fromObject() whose fold disambiguation is intentionally undefined.",
   },
   "setZone:keepLocalTime:fold-disambiguation-later": {
     status: "documented-intentional",
-    decisionRef: "docs/zones.md#ambiguous-times",
+    docRef: "docs/zones.md#keeplocaltime (L185-L199) & #ambiguous-times (L245-L259)",
+    decisionRef: "DECISIONS.md (2026-11-28)",
     preliminaryVerdict: "文档有意差异 (docs/zones.md#ambiguous-times)",
     reason:
       "setZone(..., { keepLocalTime: true }) resolving a fold wall time in the target zone may pick the later valid occurrence.",
   },
   "plusMinus:land-in-fold-disambiguation-later": {
     status: "documented-intentional",
-    decisionRef: "docs/zones.md#ambiguous-times",
+    docRef: "docs/zones.md#ambiguous-times (L249-L257)",
+    decisionRef: "DECISIONS.md (2026-11-28)",
     preliminaryVerdict: "文档有意差异 (docs/zones.md#ambiguous-times)",
     reason:
-      "Calendar math landing in an ambiguous fold preserves prior offset guess per docs/zones.md.",
+      "Calendar math landing in an ambiguous fold preserves prior offset guess per docs/zones.md (explicitly illustrated with 2017-11-04 +1d => -4 vs 2017-11-06 -1d => -5).",
   },
   "plusMinus:land-in-fold-with-time-component-disambiguation": {
     status: "documented-intentional",
-    decisionRef: "docs/zones.md#ambiguous-times",
+    docRef:
+      "docs/zones.md#ambiguous-times (L249-L257) & docs/math.md#math-with-multiple-units (L76-L98)",
+    decisionRef: "DECISIONS.md (2026-11-28)",
     preliminaryVerdict: "文档有意差异 (docs/zones.md#ambiguous-times)",
     reason:
-      "Mixed calendar+time arithmetic whose intermediate calendar step lands in a fold picks the later fold occurrence per docs/zones.md.",
+      "Mixed calendar+time arithmetic is applied highest-to-lowest order; when the calendar step lands in a fold, fold disambiguation is undefined per docs/zones.md.",
   },
   "diff:single(days):highwater-fold-disambiguation": {
     status: "documented-intentional",
-    decisionRef: "docs/zones.md#ambiguous-times",
+    docRef: "docs/zones.md#ambiguous-times (L245-L259) & docs/math.md#diffs (L160-L185)",
+    decisionRef: "DECISIONS.md (2026-11-28)",
     preliminaryVerdict: "文档有意差异 (DST fold 选边传导至 diff highWater 分母)",
     reason:
       "Fractional day diff denominator differs when highWater = a.plus({ days: k+1 }) lands in a fold and Luxon picks the later valid occurrence.",
   },
   "diff:single(months):highwater-fold-disambiguation": {
     status: "documented-intentional",
-    decisionRef: "docs/zones.md#ambiguous-times",
+    docRef: "docs/zones.md#ambiguous-times (L245-L259) & docs/math.md#diffs (L160-L185)",
+    decisionRef: "DECISIONS.md (2026-11-28)",
     preliminaryVerdict: "文档有意差异 (DST fold 选边传导至 diff highWater 分母)",
     reason:
       "Fractional month diff denominator differs when highWater = a.plus({ months: k+1 }) lands in a fold and Luxon picks the later valid occurrence.",
   },
   "diff:single(years):highwater-fold-disambiguation": {
     status: "documented-intentional",
-    decisionRef: "docs/zones.md#ambiguous-times",
+    docRef: "docs/zones.md#ambiguous-times (L245-L259) & docs/math.md#diffs (L160-L185)",
+    decisionRef: "DECISIONS.md (2026-11-28)",
     preliminaryVerdict: "文档有意差异 (DST fold 选边传导至 diff highWater 分母)",
     reason:
       "Fractional year diff denominator differs when highWater = a.plus({ years: k+1 }) lands in a fold and Luxon picks the later valid occurrence.",
@@ -78,15 +87,17 @@ export const DOCUMENTED_DIVERGENCES = Object.freeze({
   // --- B1 (DECISIONS.md 2026-11-28): historical sub-minute ISO offset syntax ---
   "creation:fromISO:sub-minute-offset-unparsable": {
     status: "documented-intentional",
+    docRef: "docs/parsing.md#iso-8601 (L47) & docs/zones.md#terminology (L20)",
     decisionRef: "DECISIONS.md#B1 (2026-11-28)",
     preliminaryVerdict: "裁决有意差异 (DECISIONS.md B1: ISO 仅支持 ±HH:MM 偏移)",
     reason:
-      "Luxon docs/parsing.md specifies ±HH:MM offsets and FixedOffsetZone accepts integer minutes; historical RFC 9557 sub-minute ISO offsets (e.g. -05:29:36[Zone]) are intentionally out of scope.",
+      "Luxon docs/parsing.md specifies ±HH:MM offsets (e.g. '+06:00') and FixedOffsetZone requires integer minute offsets; historical RFC 9557 sub-minute ISO offsets (e.g. -05:29:36[Zone]) are intentionally out of scope.",
   },
 
   // --- B2 (DECISIONS.md 2026-11-28): diff month-end / leap-day clamping ---
   "diff:multi(Mo:D:H:M:S:ms):month-end-clamping-vs-temporal": {
     status: "documented-intentional",
+    docRef: "docs/math.md#how-to-think-about-calendar-math (L47-L57) & #diffs (L160-L185)",
     decisionRef: "DECISIONS.md#B2 (2026-11-28)",
     preliminaryVerdict:
       "裁决有意差异 (DECISIONS.md B2: 月末/闰日截断满足 earlier.plus(diff) === later)",
@@ -95,6 +106,7 @@ export const DOCUMENTED_DIVERGENCES = Object.freeze({
   },
   "diff:multi(Y:Mo:D:H:M:S:ms):month-end-clamping-vs-temporal": {
     status: "documented-intentional",
+    docRef: "docs/math.md#how-to-think-about-calendar-math (L47-L57) & #diffs (L160-L185)",
     decisionRef: "DECISIONS.md#B2 (2026-11-28)",
     preliminaryVerdict:
       "裁决有意差异 (DECISIONS.md B2: 月末/闰日截断满足 earlier.plus(diff) === later)",
@@ -105,6 +117,7 @@ export const DOCUMENTED_DIVERGENCES = Object.freeze({
   // --- B3 (DECISIONS.md 2026-11-28): diff fold whole-day counting ---
   "diff:multi(D:H:M:S:ms):fold-instant-vs-wall-day-count": {
     status: "documented-intentional",
+    docRef: "docs/zones.md#math-across-dsts (L261-L272) & docs/math.md#diffs (L160-L185)",
     decisionRef: "DECISIONS.md#B3 (2026-11-28)",
     preliminaryVerdict: "裁决有意差异 (DECISIONS.md B3: 跨 fold 按 a.plus({days:1}) <= b 计整日)",
     reason:

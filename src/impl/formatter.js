@@ -276,12 +276,12 @@ export default class Formatter {
           case "L":
             // like 1
             return useDateTimeFormatter
-              ? string({ month: "numeric", day: "numeric" }, "month")
+              ? string({ month: "numeric" }, "month")
               : this.num(dt.month);
           case "LL":
             // like 01, doesn't seem to work
             return useDateTimeFormatter
-              ? string({ month: "2-digit", day: "numeric" }, "month")
+              ? string({ month: "2-digit" }, "month")
               : this.num(dt.month, 2);
           case "LLL":
             // like Jan
@@ -296,12 +296,12 @@ export default class Formatter {
           case "M":
             // like 1
             return useDateTimeFormatter
-              ? string({ month: "numeric" }, "month")
+              ? string({ month: "numeric", day: "numeric" }, "month")
               : this.num(dt.month);
           case "MM":
             // like 01
             return useDateTimeFormatter
-              ? string({ month: "2-digit" }, "month")
+              ? string({ month: "2-digit", day: "numeric" }, "month")
               : this.num(dt.month, 2);
           case "MMM":
             // like Jan

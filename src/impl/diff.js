@@ -23,6 +23,7 @@ function highOrderDiffs(cursor, later, units) {
 
   const results = {};
   const earlier = cursor;
+  let laterInZone = null;
   let lowestOrder, highWater;
 
   /* This loop tries to diff using larger units first.
@@ -37,26 +38,38 @@ function highOrderDiffs(cursor, later, units) {
     if (units.indexOf(unit) >= 0) {
       lowestOrder = unit;
 
-      results[unit] = differ(cursor, later);
-      highWater = earlier.plus(results);
+      if (!laterInZone) {
+        const projected = earlier.zone.equals(later.zone) ? later : later.setZone(earlier.zone);
+        laterInZone = projected.isValid ? projected : later;
+      }
 
-      if (highWater > later) {
-        // we overshot the end point, backtrack cursor by 1
-        results[unit]--;
-        cursor = earlier.plus(results);
+      const est = differ(cursor, laterInZone);
+      results[unit] = Number.isFinite(est) && est > 0 ? est : 0;
+      let probe = earlier.plus(results);
 
-        // if we are still overshooting now, we need to backtrack again
-        // this happens in certain situations when diffing times in different zones,
-        // because this calculation ignores time zones
-        if (cursor > later) {
-          // keep the "overshot by 1" around as highWater
-          highWater = cursor;
-          // backtrack cursor by 1
+      if (!probe.isValid || probe > later) {
+        // we overshot the end point (or exceeded MAX_DATE), backtrack until cursor <= later
+        while (results[unit] > 0 && (!probe.isValid || probe > later)) {
+          highWater = probe;
           results[unit]--;
-          cursor = earlier.plus(results);
+          probe = earlier.plus(results);
         }
+        cursor = probe;
       } else {
-        cursor = highWater;
+        cursor = probe;
+        if (+probe < +later) {
+          let nextProbe = earlier.plus({ ...results, [unit]: results[unit] + 1 });
+          let steps = 0;
+          while (steps < 8 && nextProbe.isValid && nextProbe <= later) {
+            results[unit]++;
+            cursor = nextProbe;
+            nextProbe = earlier.plus({ ...results, [unit]: results[unit] + 1 });
+            steps++;
+          }
+          highWater = nextProbe;
+        } else {
+          highWater = probe;
+        }
       }
     }
   }
@@ -73,13 +86,21 @@ export default function (earlier, later, units, opts) {
     (u) => ["hours", "minutes", "seconds", "milliseconds"].indexOf(u) >= 0
   );
 
-  if (lowerOrderUnits.length === 0) {
-    if (highWater < later) {
-      highWater = cursor.plus({ [lowestOrder]: 1 });
-    }
+  if (lowerOrderUnits.length === 0 && lowestOrder) {
+    if (remainingMillis !== 0) {
+      if (!highWater || !highWater.isValid || highWater <= later) {
+        highWater = earlier.plus({
+          ...results,
+          [lowestOrder]: (results[lowestOrder] || 0) + 1,
+        });
+      }
 
-    if (highWater !== cursor) {
-      results[lowestOrder] = (results[lowestOrder] || 0) + remainingMillis / (highWater - cursor);
+      if (highWater.isValid) {
+        const span = highWater - cursor;
+        if (span > 0) {
+          results[lowestOrder] = (results[lowestOrder] || 0) + remainingMillis / span;
+        }
+      }
     }
   }
 

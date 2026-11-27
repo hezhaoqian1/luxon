@@ -359,18 +359,22 @@ function checkMultiUnitDiff(DateTime, collector, tz, aMs, bMs, spec, label, tags
         zdtB.month === 2 &&
         zdtB.day === 28);
     // Detect semantic difference 2: fold wall-time vs instant-time day count
-    // (e.g. Oct 31 01:30 EDT -> Nov 1 01:00 EST: a+1d = Nov 1 01:30 EDT < b, so Luxon=1d 30m, Temporal=0d 24h 30m).
+    // (e.g. Oct 31 01:30 EDT -> Nov 1 01:00 EST: a+1d = Nov 1 01:30 EDT < b, so Luxon=1d 30m, Temporal=0d 24h 30m;
+    //  also cross-midnight multi-hour folds like Antarctica/Casey 2010-03-04 00:30+11 -> 2010-03-04 23:00+08).
     // Strictly restricted to true negative-offset fold transitions (never matches gaps or 24h day-skip gaps).
-    const wallTimeMs = (z) => ((z.hour * 60 + z.minute) * 60 + z.second) * 1000 + z.millisecond;
     const isFoldDayCountDiff =
       spec.temporalLargest === "day" &&
       !tags.includes("gap") &&
       tags.includes("fold") &&
       zdtA.offsetNanoseconds > zdtB.offsetNanoseconds &&
-      wallTimeMs(zdtB) < wallTimeMs(zdtA) &&
+      Temporal.PlainDateTime.compare(
+        zdtB.toPlainDateTime(),
+        zdtA.toPlainDateTime().add({ days: luxonObj.days ?? 0 })
+      ) < 0 &&
       (luxonObj.days ?? 0) === (tObj.days ?? 0) + 1 &&
       zdtA.add({ days: luxonObj.days }).epochMilliseconds <= zdtB.epochMilliseconds &&
-      rt.toMillis() === dtB.toMillis();
+      rt.toMillis() === dtB.toMillis() &&
+      dtA.plus({ days: (luxonObj.days ?? 0) + 1 }).toMillis() > dtB.toMillis();
 
     let category;
     let summary;

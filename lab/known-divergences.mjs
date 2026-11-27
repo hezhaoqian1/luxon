@@ -125,47 +125,8 @@ export const DOCUMENTED_DIVERGENCES = Object.freeze({
   },
 });
 
-export const TRACKED_OPEN_BUGS = Object.freeze({
-  // --- BUG-5 (Commit #6): diff.js:78 highWater loses earlier anchor -> non-monotonicity & wrong fraction ---
-  "diff:monotonicity(months):non-monotonic": {
-    bugId: "BUG-5",
-    plannedCommit: "Commit #6 (diff)",
-    summary:
-      "diff('months') decreases when b increases across Feb 29 -> Mar 1 because diff.js:78 uses cursor.plus({ months: 1 }) instead of earlier.plus(...)",
-  },
-  "diff:single(days):fractional-part-mismatch": {
-    bugId: "BUG-5",
-    plannedCommit: "Commit #6 (diff)",
-    summary:
-      "diff('days') fractional denominator loses original anchor time after DST gap because diff.js:78 uses cursor.plus({ days: 1 })",
-  },
-  "diff:single(days):sub-minute-mismatch": {
-    bugId: "BUG-5",
-    plannedCommit: "Commit #6 (diff)",
-    summary:
-      "diff('days') fractional denominator loses original anchor after sub-minute gap (same diff.js:78 root cause)",
-  },
-
-  // --- BUG-6 (Commit #6): diff mixed-sign negative days on cross-zone & 00:01 AM fallback ---
-  "diff:multi(D:H:M:S:ms):mixed-sign-components": {
-    bugId: "BUG-6",
-    plannedCommit: "Commit #6 (diff)",
-    summary:
-      "diff(['days','hours',...]) returns negative days + >=24h on 00:01 AM fallback where later's local date < earlier's",
-  },
-  "diff:cross-zone:mixed-sign-components": {
-    bugId: "BUG-6",
-    plannedCommit: "Commit #6 (diff)",
-    summary:
-      "Cross-zone diff(['days','hours',...]) returns negative days + >=24h when later >= earlier across wide UTC offsets",
-  },
-  "diff:cross-zone:underestimated-days-hours-gte-24": {
-    bugId: "BUG-6",
-    plannedCommit: "Commit #6 (diff)",
-    summary:
-      "Cross-zone diff(['days','hours',...]) underestimates days and leaves hours >= 24 across wide UTC offsets",
-  },
-});
+// All Round 1 tracked bugs (BUG-1..BUG-6) are now fixed and permanently enforced as 0-regression.
+export const TRACKED_OPEN_BUGS = Object.freeze({});
 
 // Backwards-compatible alias
 export const KNOWN_DIVERGENCES = DOCUMENTED_DIVERGENCES;

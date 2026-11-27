@@ -19,6 +19,7 @@ import {
   roundTo,
   objToLocalTS,
   padStart,
+  floorMod,
 } from "./impl/util.js";
 import { normalizeZone } from "./impl/zoneUtil.js";
 import diff from "./impl/diff.js";
@@ -222,6 +223,257 @@ function adjustTime(inst, dur) {
   }
 
   return { ts, o, wasHole };
+}
+
+const DAY_MS = 86400000;
+
+function calendarUnitStartLocalTS(dt, normalizedUnit, useLocaleWeeks, next) {
+  const c = dt.c;
+  let year = c.year;
+  let month = c.month;
+  let day = c.day;
+
+  switch (normalizedUnit) {
+    case "years":
+      if (next) year += 1;
+      month = 1;
+      day = 1;
+      break;
+    case "quarters":
+      month = Math.floor((month - 1) / 3) * 3 + (next ? 4 : 1);
+      day = 1;
+      break;
+    case "months":
+      if (next) month += 1;
+      day = 1;
+      break;
+    case "weeks": {
+      const startOfWeek = useLocaleWeeks ? dt.loc.getStartOfWeek() : 1;
+      const dayTS = objToLocalTS({
+        year,
+        month,
+        day,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+      });
+      // 1970-01-01 (day 0) was Thursday (ISO weekday 4).
+      const dayNum = Math.floor(dayTS / DAY_MS);
+      const daysBack = floorMod(dayNum + 4 - startOfWeek, 7);
+      return dayTS + ((next ? 7 : 0) - daysBack) * DAY_MS;
+    }
+    case "days":
+      if (next) day += 1;
+      break;
+  }
+
+  return objToLocalTS({
+    year,
+    month,
+    day,
+    hour: 0,
+    minute: 0,
+    second: 0,
+    millisecond: 0,
+  });
+}
+
+function resolveCalendarBoundary(localTS, oBefore, tz) {
+  const [ts, o, wasHole] = fixOffset(localTS, oBefore, tz);
+  if (!wasHole || Number.isNaN(ts)) {
+    return [ts, o, wasHole];
+  }
+  let lo = localTS - o * 60000;
+  let hi = ts;
+  if (lo >= hi) {
+    return [ts, o, wasHole];
+  }
+  const loOffset = tz.offset(lo);
+  if (Number.isNaN(loOffset) || loOffset === o) {
+    return [ts, o, wasHole];
+  }
+  while (lo + 1 < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    const midO = tz.offset(mid);
+    if (Number.isNaN(midO)) {
+      return [ts, o, wasHole];
+    }
+    if (midO === o) {
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+  return [hi, o, true];
+}
+
+function inSameCalendarUnit(candC, origC, normalizedUnit, nextLocalTS) {
+  switch (normalizedUnit) {
+    case "years":
+      return candC.year === origC.year;
+    case "quarters":
+      return (
+        candC.year === origC.year &&
+        Math.floor((candC.month - 1) / 3) === Math.floor((origC.month - 1) / 3)
+      );
+    case "months":
+      return candC.year === origC.year && candC.month === origC.month;
+    case "weeks": {
+      const candLocalDayTS = objToLocalTS({
+        year: candC.year,
+        month: candC.month,
+        day: candC.day,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+      });
+      return candLocalDayTS >= nextLocalTS - 7 * DAY_MS && candLocalDayTS < nextLocalTS;
+    }
+    case "days":
+      return candC.year === origC.year && candC.month === origC.month && candC.day === origC.day;
+  }
+}
+
+function sameSubdayUnit(c1, c2, normalizedUnit) {
+  if (c1.year !== c2.year || c1.month !== c2.month || c1.day !== c2.day || c1.hour !== c2.hour) {
+    return false;
+  }
+  if (normalizedUnit === "hours") return true;
+  if (c1.minute !== c2.minute) return false;
+  if (normalizedUnit === "minutes") return true;
+  return c1.second === c2.second;
+}
+
+function findSubdayStart(ts, o, c, tz, normalizedUnit) {
+  let curTs = ts;
+  let curO = o;
+  let curC = c;
+
+  for (let iter = 0; iter < 4; iter++) {
+    const msIntoUnit =
+      normalizedUnit === "hours"
+        ? (curC.minute * 60 + curC.second) * 1000 + curC.millisecond
+        : normalizedUnit === "minutes"
+        ? curC.second * 1000 + curC.millisecond
+        : curC.millisecond;
+
+    const naiveStart = curTs - msIntoUnit;
+    if (tz.isUniversal) {
+      return [naiveStart, curO];
+    }
+
+    const oPrev = tz.offset(naiveStart - 1);
+    if (oPrev === curO) {
+      return [naiveStart, curO];
+    }
+
+    const oAtNaive = naiveStart === curTs ? curO : tz.offset(naiveStart);
+    if (oAtNaive === curO) {
+      if (Number.isNaN(oPrev)) {
+        return [naiveStart, curO];
+      }
+      const prevC = tsToObj(naiveStart - 1, oPrev);
+      if (!sameSubdayUnit(prevC, c, normalizedUnit)) {
+        return [naiveStart, curO];
+      }
+      curTs = naiveStart - 1;
+      curO = oPrev;
+      curC = prevC;
+    } else {
+      let lo = naiveStart;
+      let hi = curTs;
+      let loO = oAtNaive;
+      while (lo + 1 < hi) {
+        const mid = lo + Math.floor((hi - lo) / 2);
+        const midO = tz.offset(mid);
+        if (midO === curO) {
+          hi = mid;
+        } else {
+          lo = mid;
+          loO = midO;
+        }
+      }
+      if (Number.isNaN(loO)) {
+        return [hi, curO];
+      }
+      const beforeC = tsToObj(lo, loO);
+      if (!sameSubdayUnit(beforeC, c, normalizedUnit)) {
+        return [hi, curO];
+      }
+      curTs = lo;
+      curO = loO;
+      curC = beforeC;
+    }
+  }
+
+  return [curTs, curO];
+}
+
+function findSubdayEnd(ts, o, c, tz, normalizedUnit) {
+  let curTs = ts;
+  let curO = o;
+  let curC = c;
+
+  for (let iter = 0; iter < 4; iter++) {
+    const msRemaining =
+      normalizedUnit === "hours"
+        ? ((59 - curC.minute) * 60 + (59 - curC.second)) * 1000 + (999 - curC.millisecond)
+        : normalizedUnit === "minutes"
+        ? (59 - curC.second) * 1000 + (999 - curC.millisecond)
+        : 999 - curC.millisecond;
+
+    const naiveEnd = curTs + msRemaining;
+    if (tz.isUniversal) {
+      return [naiveEnd, curO];
+    }
+
+    const oNext = tz.offset(naiveEnd + 1);
+    if (oNext === curO) {
+      return [naiveEnd, curO];
+    }
+
+    const oAtNaive = naiveEnd === curTs ? curO : tz.offset(naiveEnd);
+    if (oAtNaive === curO) {
+      if (Number.isNaN(oNext)) {
+        return [naiveEnd, curO];
+      }
+      const nextC = tsToObj(naiveEnd + 1, oNext);
+      if (!sameSubdayUnit(nextC, c, normalizedUnit)) {
+        return [naiveEnd, curO];
+      }
+      curTs = naiveEnd + 1;
+      curO = oNext;
+      curC = nextC;
+    } else {
+      let lo = curTs;
+      let hi = naiveEnd;
+      let hiO = oAtNaive;
+      while (lo + 1 < hi) {
+        const mid = lo + Math.floor((hi - lo) / 2);
+        const midO = tz.offset(mid);
+        if (midO === curO) {
+          lo = mid;
+        } else {
+          hi = mid;
+          hiO = midO;
+        }
+      }
+      if (Number.isNaN(hiO)) {
+        return [lo, curO];
+      }
+      const afterC = tsToObj(hi, hiO);
+      if (!sameSubdayUnit(afterC, c, normalizedUnit)) {
+        return [lo, curO];
+      }
+      curTs = hi;
+      curO = hiO;
+      curC = afterC;
+    }
+  }
+
+  return [curTs, curO];
 }
 
 // helper useful in turning the results of parsing into real dates
@@ -1799,53 +2051,31 @@ export default class DateTime {
   startOf(unit, { useLocaleWeeks = false } = {}) {
     if (!this.isValid) return this;
 
-    const o = {},
-      normalizedUnit = Duration.normalizeUnit(unit);
-    switch (normalizedUnit) {
-      case "years":
-        o.month = 1;
-      // falls through
-      case "quarters":
-      case "months":
-        o.day = 1;
-      // falls through
-      case "weeks":
-      case "days":
-        o.hour = 0;
-      // falls through
-      case "hours":
-        o.minute = 0;
-      // falls through
-      case "minutes":
-        o.second = 0;
-      // falls through
-      case "seconds":
-        o.millisecond = 0;
-        break;
-      case "milliseconds":
-        break;
-      // no default, invalid units throw in normalizeUnit()
+    const normalizedUnit = Duration.normalizeUnit(unit);
+    if (normalizedUnit === "milliseconds") {
+      return this;
     }
 
-    if (normalizedUnit === "weeks") {
-      if (useLocaleWeeks) {
-        const startOfWeek = this.loc.getStartOfWeek();
-        const { weekday } = this;
-        if (weekday < startOfWeek) {
-          o.weekNumber = this.weekNumber - 1;
-        }
-        o.weekday = startOfWeek;
-      } else {
-        o.weekday = 1;
-      }
+    if (
+      normalizedUnit === "hours" ||
+      normalizedUnit === "minutes" ||
+      normalizedUnit === "seconds"
+    ) {
+      const [ts, o] = findSubdayStart(this.ts, this.o, this.c, this.zone, normalizedUnit);
+      return clone(this, { ts, o, wasHole: false });
     }
 
-    if (normalizedUnit === "quarters") {
-      const q = Math.ceil(this.month / 3);
-      o.month = (q - 1) * 3 + 1;
+    const localTS = calendarUnitStartLocalTS(this, normalizedUnit, useLocaleWeeks, false);
+    if (this.zone.isUniversal) {
+      return clone(this, { ts: localTS - this.o * 60000, o: this.o, wasHole: false });
     }
 
-    return this.set(o);
+    let oBefore = this.zone.offset(localTS - DAY_MS);
+    if (Number.isNaN(oBefore)) {
+      oBefore = this.o;
+    }
+    const [ts, o, wasHole] = resolveCalendarBoundary(localTS, oBefore, this.zone);
+    return clone(this, { ts, o, wasHole });
   }
 
   /**
@@ -1860,12 +2090,58 @@ export default class DateTime {
    * @example DateTime.local(2014, 3, 3, 5, 30).endOf('hour').toISO(); //=> '2014-03-03T05:59:59.999-05:00'
    * @return {DateTime}
    */
-  endOf(unit, opts) {
-    return this.isValid
-      ? this.plus({ [unit]: 1 })
-          .startOf(unit, opts)
-          .minus(1)
-      : this;
+  endOf(unit, { useLocaleWeeks = false } = {}) {
+    if (!this.isValid) return this;
+
+    const normalizedUnit = Duration.normalizeUnit(unit);
+    if (normalizedUnit === "milliseconds") {
+      return this;
+    }
+
+    if (
+      normalizedUnit === "hours" ||
+      normalizedUnit === "minutes" ||
+      normalizedUnit === "seconds"
+    ) {
+      const [ts, o] = findSubdayEnd(this.ts, this.o, this.c, this.zone, normalizedUnit);
+      return clone(this, { ts, o, wasHole: false });
+    }
+
+    const nextLocalTS = calendarUnitStartLocalTS(this, normalizedUnit, useLocaleWeeks, true);
+    if (this.zone.isUniversal) {
+      return clone(this, { ts: nextLocalTS - this.o * 60000 - 1, o: this.o, wasHole: false });
+    }
+
+    let oBefore = this.zone.offset(nextLocalTS - DAY_MS);
+    if (Number.isNaN(oBefore)) {
+      oBefore = this.o;
+    }
+    const [nextTsEarly, oEarly] = resolveCalendarBoundary(nextLocalTS, oBefore, this.zone);
+    if (Number.isNaN(nextTsEarly)) {
+      return clone(this, { ts: NaN, wasHole: false });
+    }
+
+    let oAfter = this.zone.offset(nextLocalTS + DAY_MS);
+    if (Number.isNaN(oAfter)) {
+      oAfter = oEarly;
+    }
+
+    if (oBefore > oAfter) {
+      const [nextTsLate] = fixOffset(nextLocalTS, oAfter, this.zone);
+      if (!Number.isNaN(nextTsLate) && nextTsLate !== nextTsEarly) {
+        const candTs = nextTsLate - 1;
+        const candO = this.zone.offset(candTs);
+        if (!Number.isNaN(candO)) {
+          const candObj = tsToObj(candTs, candO);
+          if (inSameCalendarUnit(candObj, this.c, normalizedUnit, nextLocalTS)) {
+            return clone(this, { ts: candTs, o: candO, wasHole: false });
+          }
+        }
+      }
+    }
+
+    const endTs = nextTsEarly - 1;
+    return clone(this, { ts: endTs, wasHole: false });
   }
 
   // OUTPUT

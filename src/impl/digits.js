@@ -46,32 +46,48 @@ const numberingSystemsUTF16 = {
 
 const hanidecChars = numberingSystems.hanidec.slice(1, -1);
 
+export function normalizeDigits(str) {
+  if (typeof str !== "string" || str.length === 0) {
+    return null;
+  }
+  if (/^\d+$/.test(str)) {
+    return str;
+  }
+
+  let value = "";
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      value += str[i];
+      continue;
+    }
+
+    const hanidecIdx = hanidecChars.indexOf(str[i]);
+    if (hanidecIdx !== -1) {
+      value += hanidecIdx;
+    } else {
+      let matched = false;
+      for (const key in numberingSystemsUTF16) {
+        const [min, max] = numberingSystemsUTF16[key];
+        if (code >= min && code <= max) {
+          value += code - min;
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        return null;
+      }
+    }
+  }
+  return value;
+}
+
 export function parseDigits(str) {
   let value = parseInt(str, 10);
   if (isNaN(value)) {
-    value = "";
-    for (let i = 0; i < str.length; i++) {
-      const code = str.charCodeAt(i);
-      const hanidecIdx = hanidecChars.indexOf(str[i]);
-
-      if (hanidecIdx !== -1) {
-        value += hanidecIdx;
-      } else {
-        let matched = false;
-        for (const key in numberingSystemsUTF16) {
-          const [min, max] = numberingSystemsUTF16[key];
-          if (code >= min && code <= max) {
-            value += code - min;
-            matched = true;
-            break;
-          }
-        }
-        if (!matched) {
-          return NaN;
-        }
-      }
-    }
-    return parseInt(value, 10);
+    const normalized = normalizeDigits(str);
+    return normalized === null ? NaN : parseInt(normalized, 10);
   } else {
     return value;
   }
@@ -84,7 +100,10 @@ export function resetDigitRegexCache() {
 }
 
 export function digitRegex({ numberingSystem }, append = "") {
-  const ns = numberingSystem || "latn";
+  const ns =
+    numberingSystem && Object.prototype.hasOwnProperty.call(numberingSystems, numberingSystem)
+      ? numberingSystem
+      : "latn";
 
   let appendCache = digitRegexCache.get(ns);
   if (appendCache === undefined) {

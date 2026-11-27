@@ -3,7 +3,7 @@ import Formatter from "./formatter.js";
 import FixedOffsetZone from "../zones/fixedOffsetZone.js";
 import IANAZone from "../zones/IANAZone.js";
 import DateTime from "../datetime.js";
-import { digitRegex, parseDigits } from "./digits.js";
+import { digitRegex, normalizeDigits, parseDigits } from "./digits.js";
 import { ConflictingSpecificationError } from "../errors.js";
 
 const MISSING_FTP = "missing Intl.DateTimeFormat.formatToParts support";
@@ -38,7 +38,31 @@ function oneOf(strings, startIndex) {
 }
 
 function offset(regex, groups) {
-  return { regex, deser: ([, h, m]) => signedOffset(h, m), groups };
+  return {
+    regex,
+    deser: ([, h, m]) => {
+      const hDigits = h ? normalizeDigits(h.slice(1)) : h;
+      if (h && hDigits === null) {
+        return NaN;
+      }
+      const mDigits = m ? normalizeDigits(m) : m;
+      if (m && mDigits === null) {
+        return NaN;
+      }
+      return signedOffset(h ? h[0] + hDigits : h, mDigits) || 0;
+    },
+    groups,
+  };
+}
+
+function digitString(regex) {
+  return {
+    regex,
+    deser: ([s]) => {
+      const normalized = normalizeDigits(s);
+      return normalized === null ? s : normalized;
+    },
+  };
 }
 
 function simple(regex) {
@@ -141,11 +165,11 @@ function unitForToken(token, loc) {
         case "SSS":
           return intUnit(three);
         case "u":
-          return simple(oneToNine);
+          return digitString(oneToNine);
         case "uu":
-          return simple(oneOrTwo);
+          return digitString(oneOrTwo);
         case "uuu":
-          return intUnit(one);
+          return digitString(one);
         // meridiem
         case "a":
           return oneOf(loc.meridiems(), 0);
@@ -358,6 +382,9 @@ function dateTimeFromMatches(matches) {
   }
 
   if (!isUndefined(matches.Z)) {
+    if (Number.isNaN(matches.Z)) {
+      return [null, null, undefined, undefined];
+    }
     if (!zone) {
       zone = new FixedOffsetZone(matches.Z);
     }
@@ -388,7 +415,11 @@ function dateTimeFromMatches(matches) {
   }
 
   if (!isUndefined(matches.u)) {
-    matches.S = parseMillis(matches.u);
+    const millis = parseMillis(matches.u);
+    if (Number.isNaN(millis)) {
+      return [null, null, undefined, undefined];
+    }
+    matches.S = millis;
   }
 
   const vals = Object.keys(matches).reduce((r, k) => {

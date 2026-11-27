@@ -227,6 +227,21 @@ function adjustTime(inst, dur) {
 
 const DAY_MS = 86400000;
 
+function localWeekStartDayNum(c, startOfWeek) {
+  const dayTS = objToLocalTS({
+    year: c.year,
+    month: c.month,
+    day: c.day,
+    hour: 0,
+    minute: 0,
+    second: 0,
+    millisecond: 0,
+  });
+  // 1970-01-01 (day 0) was Thursday (ISO weekday 4).
+  const dayNum = Math.floor(dayTS / DAY_MS);
+  return dayNum - floorMod(dayNum + 4 - startOfWeek, 7);
+}
+
 function calendarUnitStartLocalTS(dt, normalizedUnit, useLocaleWeeks, next) {
   const c = dt.c;
   let year = c.year;
@@ -249,19 +264,7 @@ function calendarUnitStartLocalTS(dt, normalizedUnit, useLocaleWeeks, next) {
       break;
     case "weeks": {
       const startOfWeek = useLocaleWeeks ? dt.loc.getStartOfWeek() : 1;
-      const dayTS = objToLocalTS({
-        year,
-        month,
-        day,
-        hour: 0,
-        minute: 0,
-        second: 0,
-        millisecond: 0,
-      });
-      // 1970-01-01 (day 0) was Thursday (ISO weekday 4).
-      const dayNum = Math.floor(dayTS / DAY_MS);
-      const daysBack = floorMod(dayNum + 4 - startOfWeek, 7);
-      return dayTS + ((next ? 7 : 0) - daysBack) * DAY_MS;
+      return (localWeekStartDayNum(c, startOfWeek) + (next ? 7 : 0)) * DAY_MS;
     }
     case "days":
       if (next) day += 1;
@@ -788,7 +791,24 @@ function diffRelative(start, end, opts) {
     differ = (unit) => {
       if (opts.calendary) {
         if (!end.hasSame(start, unit)) {
-          return end.startOf(unit).diff(start.startOf(unit), unit).get(unit);
+          const normalizedUnit = Duration.normalizeUnit(unit);
+          const startAligned = start.startOf(normalizedUnit);
+          const endAligned = end.startOf(normalizedUnit);
+          if (
+            startAligned.zone.equals(endAligned.zone) &&
+            (normalizedUnit === "years" ||
+              normalizedUnit === "quarters" ||
+              normalizedUnit === "months" ||
+              normalizedUnit === "weeks" ||
+              normalizedUnit === "days")
+          ) {
+            const startWall = startAligned.toUTC(0, { keepLocalTime: true }).startOf("day");
+            const endWall = endAligned.toUTC(0, { keepLocalTime: true }).startOf("day");
+            if (startWall.isValid && endWall.isValid) {
+              return endWall.diff(startWall, normalizedUnit).get(normalizedUnit);
+            }
+          }
+          return endAligned.diff(startAligned, normalizedUnit).get(normalizedUnit);
         } else return 0;
       } else {
         return end.diff(start, unit).get(unit);
@@ -2571,13 +2591,54 @@ export default class DateTime {
    * @return {boolean}
    */
   hasSame(otherDateTime, unit, opts) {
-    if (!this.isValid) return false;
+    if (!this.isValid || !otherDateTime || !otherDateTime.isValid) return false;
 
-    const inputMs = otherDateTime.valueOf();
-    const adjustedToZone = this.setZone(otherDateTime.zone, { keepLocalTime: true });
-    return (
-      adjustedToZone.startOf(unit, opts) <= inputMs && inputMs <= adjustedToZone.endOf(unit, opts)
-    );
+    const normalizedUnit = Duration.normalizeUnit(unit);
+    const a = this.c;
+    const b = otherDateTime.c;
+    switch (normalizedUnit) {
+      case "years":
+        return a.year === b.year;
+      case "quarters":
+        return a.year === b.year && Math.ceil(a.month / 3) === Math.ceil(b.month / 3);
+      case "months":
+        return a.year === b.year && a.month === b.month;
+      case "weeks": {
+        const startOfWeek = opts && opts.useLocaleWeeks ? this.loc.getStartOfWeek() : 1;
+        return localWeekStartDayNum(a, startOfWeek) === localWeekStartDayNum(b, startOfWeek);
+      }
+      case "days":
+        return a.year === b.year && a.month === b.month && a.day === b.day;
+      case "hours":
+        return a.year === b.year && a.month === b.month && a.day === b.day && a.hour === b.hour;
+      case "minutes":
+        return (
+          a.year === b.year &&
+          a.month === b.month &&
+          a.day === b.day &&
+          a.hour === b.hour &&
+          a.minute === b.minute
+        );
+      case "seconds":
+        return (
+          a.year === b.year &&
+          a.month === b.month &&
+          a.day === b.day &&
+          a.hour === b.hour &&
+          a.minute === b.minute &&
+          a.second === b.second
+        );
+      case "milliseconds":
+        return (
+          a.year === b.year &&
+          a.month === b.month &&
+          a.day === b.day &&
+          a.hour === b.hour &&
+          a.minute === b.minute &&
+          a.second === b.second &&
+          a.millisecond === b.millisecond
+        );
+    }
   }
 
   /**

@@ -307,15 +307,42 @@ export default class Interval {
    */
   count(unit = "milliseconds", opts) {
     if (!this.isValid) return NaN;
-    const start = this.start.startOf(unit, opts);
+    const normalizedUnit = Duration.normalizeUnit(unit);
+    const start = this.start.startOf(normalizedUnit, opts);
     let end;
-    if (opts?.useLocaleWeeks) {
-      end = this.end.reconfigure({ locale: start.locale });
+    if (opts && opts.useLocaleWeeks) {
+      const reconfigureOpts = { locale: start.locale };
+      if (start.loc.weekSettings) {
+        reconfigureOpts.weekSettings = start.loc.weekSettings;
+      } else if (this.end.loc.weekSettings) {
+        reconfigureOpts.weekSettings = start.loc.getWeekSettings();
+      }
+      end = this.end.reconfigure(reconfigureOpts);
     } else {
       end = this.end;
     }
-    end = end.startOf(unit, opts);
-    return Math.floor(end.diff(start, unit).get(unit)) + (end.valueOf() !== this.end.valueOf());
+    end = end.startOf(normalizedUnit, opts);
+
+    let diffValue;
+    if (
+      start.zone.equals(end.zone) &&
+      (normalizedUnit === "years" ||
+        normalizedUnit === "quarters" ||
+        normalizedUnit === "months" ||
+        normalizedUnit === "weeks" ||
+        normalizedUnit === "days")
+    ) {
+      const startWall = start.toUTC(0, { keepLocalTime: true }).startOf("day");
+      const endWall = end.toUTC(0, { keepLocalTime: true }).startOf("day");
+      diffValue =
+        startWall.isValid && endWall.isValid
+          ? endWall.diff(startWall, normalizedUnit).get(normalizedUnit)
+          : end.diff(start, normalizedUnit).get(normalizedUnit);
+    } else {
+      diffValue = end.diff(start, normalizedUnit).get(normalizedUnit);
+    }
+
+    return Math.floor(diffValue) + (end.valueOf() !== this.end.valueOf());
   }
 
   /**

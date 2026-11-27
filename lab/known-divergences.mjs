@@ -126,26 +126,6 @@ export const DOCUMENTED_DIVERGENCES = Object.freeze({
 });
 
 export const TRACKED_OPEN_BUGS = Object.freeze({
-  // --- BUG-2 (Commit #4): fromISO discards numeric offset when [IANA] is present ---
-  "creation:fromISO:roundtrip-extendedZone-loses-fold-instant": {
-    bugId: "BUG-2",
-    plannedCommit: "Commit #4 (fromISO offset+[IANA])",
-    summary:
-      "DateTime.fromISO(dt.toISO({ extendedZone: true }), { setZone: true }) discards numeric offset and fails to round-trip fold instants",
-  },
-  "creation:fromISO:offset-plus-iana-ignores-offset-on-fold": {
-    bugId: "BUG-2",
-    plannedCommit: "Commit #4 (fromISO offset+[IANA])",
-    summary:
-      "DateTime.fromISO('...±HH:MM[IANA]', { setZone: true }) ignores numeric offset on folds",
-  },
-  "creation:fromISO:utc-Z-plus-iana-ignores-Z": {
-    bugId: "BUG-2",
-    plannedCommit: "Commit #4 (fromISO offset+[IANA])",
-    summary:
-      "DateTime.fromISO('...Z[IANA]', { setZone: true }) ignores 'Z' and parses UTC wall time as local time in [IANA]",
-  },
-
   // --- BUG-3 (Commit #5): startOf / endOf calendar units on midnight 00:00 / 00:01 folds ---
   "startEndOf:startOf(day):not-earliest-on-midnight-fold": {
     bugId: "BUG-3",

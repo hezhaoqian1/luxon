@@ -150,14 +150,22 @@ export default class Interval {
 
       let end, endIsValid;
       try {
-        const [vals, parsedZone] = parseISOIntervalEnd(e);
+        const [vals, parsedZone, specificOffset, isUTC] = parseISOIntervalEnd(e);
         const endParseOpts = {
           ...restOpts,
           overrideNow: startIsValid ? start.valueOf() : null,
           zone: startIsValid ? start.zone : zone,
           setZone: true,
         };
-        end = parseDataToDateTime(vals, parsedZone, endParseOpts, "ISO 8601 Interval end", e);
+        end = parseDataToDateTime(
+          vals,
+          parsedZone,
+          endParseOpts,
+          "ISO 8601 Interval end",
+          e,
+          specificOffset,
+          isUTC
+        );
         endIsValid = end.isValid;
       } catch (e) {
         endIsValid = false;

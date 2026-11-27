@@ -111,7 +111,7 @@ function fixOffset(localTS, o, tz) {
 
   // If so, offset didn't change and we're done
   if (o === o2) {
-    return [utcGuess, o, false];
+    return [utcGuess, o2, false];
   }
   if (Number.isNaN(o2)) {
     return [NaN, NaN, false];
@@ -226,9 +226,28 @@ function adjustTime(inst, dur) {
 
 // helper useful in turning the results of parsing into real dates
 // by handling the zone options
-export function parseDataToDateTime(parsed, parsedZone, opts, format, text, specificOffset) {
+export function parseDataToDateTime(
+  parsed,
+  parsedZone,
+  opts,
+  format,
+  text,
+  specificOffset,
+  isUTC = false
+) {
   const { setZone, zone } = opts;
   if ((parsed && Object.keys(parsed).length !== 0) || parsedZone) {
+    if (isUTC && parsedZone) {
+      if (!parsedZone.isValid) {
+        return DateTime.invalid(unsupportedZone(parsedZone));
+      }
+      const inst = DateTime.fromObject(parsed, {
+        ...opts,
+        zone: FixedOffsetZone.utcInstance,
+        specificOffset: undefined,
+      });
+      return setZone ? inst.setZone(parsedZone) : inst.setZone(zone);
+    }
     const interpretationZone = parsedZone || zone,
       inst = DateTime.fromObject(parsed, {
         ...opts,
@@ -850,9 +869,8 @@ export default class DateTime {
     const { minDaysInFirstWeek, startOfWeek } = usesLocalWeekValues(normalized, loc);
 
     const tsNow = opts.overrideNow ?? Settings.now(),
-      offsetProvis = !isUndefined(opts.specificOffset)
-        ? opts.specificOffset
-        : zoneToUse.offset(tsNow),
+      offsetNow = zoneToUse.offset(tsNow),
+      offsetProvis = !isUndefined(opts.specificOffset) ? opts.specificOffset : offsetNow,
       containsOrdinal = !isUndefined(normalized.ordinal),
       containsGregorYear = !isUndefined(normalized.year),
       containsGregorMD = !isUndefined(normalized.month) || !isUndefined(normalized.day),
@@ -880,7 +898,7 @@ export default class DateTime {
     // configure ourselves to deal with gregorian dates or week stuff
     let units,
       defaultValues,
-      objNow = tsToObj(tsNow, offsetProvis);
+      objNow = tsToObj(tsNow, offsetNow);
     if (useWeekData) {
       units = orderedWeekUnits;
       defaultValues = defaultWeekUnitValues;
@@ -968,8 +986,8 @@ export default class DateTime {
    * @return {DateTime}
    */
   static fromISO(text, opts = {}) {
-    const [vals, parsedZone] = parseISODate(text);
-    return parseDataToDateTime(vals, parsedZone, opts, "ISO 8601", text);
+    const [vals, parsedZone, specificOffset, isUTC] = parseISODate(text);
+    return parseDataToDateTime(vals, parsedZone, opts, "ISO 8601", text, specificOffset, isUTC);
   }
 
   /**

@@ -28,16 +28,22 @@ function combineRegexes(...regexes) {
 }
 
 function combineExtractors(...extractors) {
-  return (m) =>
-    extractors
-      .reduce(
-        ([mergedVals, mergedZone, cursor], ex) => {
-          const [val, zone, next] = ex(m, cursor);
-          return [{ ...mergedVals, ...val }, zone || mergedZone, next];
-        },
-        [{}, null, 1]
-      )
-      .slice(0, 2);
+  return (m) => {
+    const [mergedVals, mergedZone, , mergedSpecificOffset, mergedIsUTC] = extractors.reduce(
+      ([mergedVals, mergedZone, cursor, mergedSpecificOffset, mergedIsUTC], ex) => {
+        const [val, zone, next, specificOffset, isUTC] = ex(m, cursor);
+        return [
+          { ...mergedVals, ...val },
+          zone || mergedZone,
+          next,
+          isUndefined(specificOffset) ? mergedSpecificOffset : specificOffset,
+          isUTC || mergedIsUTC,
+        ];
+      },
+      [{}, null, 1, undefined, false]
+    );
+    return [mergedVals, mergedZone, mergedSpecificOffset, mergedIsUTC];
+  };
 }
 
 function parse(s, ...patterns) {
@@ -110,10 +116,13 @@ function extractISOTime(match, cursor) {
 }
 
 function extractISOOffset(match, cursor) {
-  const local = !match[cursor] && !match[cursor + 1],
-    fullOffset = signedOffset(match[cursor + 1], match[cursor + 2]),
-    zone = local ? null : FixedOffsetZone.instance(fullOffset);
-  return [{}, zone, cursor + 3];
+  const isUTC = Boolean(match[cursor]),
+    hasNumericOffset = Boolean(match[cursor + 1]),
+    local = !isUTC && !hasNumericOffset,
+    fullOffset = signedOffset(match[cursor + 1], match[cursor + 2]) || 0,
+    zone = local ? null : FixedOffsetZone.instance(fullOffset),
+    specificOffset = hasNumericOffset ? fullOffset : undefined;
+  return [{}, zone, cursor + 3, specificOffset, isUTC];
 }
 
 function extractIANAZone(match, cursor) {

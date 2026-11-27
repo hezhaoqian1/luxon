@@ -113,18 +113,55 @@ function fixOffset(localTS, o, tz) {
   if (o === o2) {
     return [utcGuess, o, false];
   }
+  if (Number.isNaN(o2)) {
+    return [NaN, NaN, false];
+  }
 
-  // If not, change the ts by the difference in the offset
-  utcGuess -= (o2 - o) * 60 * 1000;
+  // If not, re-evaluate using the discovered offset
+  utcGuess = localTS - o2 * 60 * 1000;
 
   // If that gives us the local time we want, we're done
   const o3 = tz.offset(utcGuess);
   if (o2 === o3) {
     return [utcGuess, o2, false];
   }
+  if (Number.isNaN(o3)) {
+    return [NaN, NaN, false];
+  }
 
-  // If it's different, we're in a hole time. The offset has changed, but the we don't adjust the time
-  return [localTS - Math.min(o2, o3) * 60 * 1000, Math.max(o2, o3), true];
+  // If we oscillated straight back to the initial guess, we're in a hole time
+  if (o3 === o) {
+    return [localTS - Math.min(o2, o3) * 60 * 1000, Math.max(o2, o3), true];
+  }
+
+  // Otherwise the initial guess was far from the target era's offset (e.g. across a
+  // historical/dateline shift or mismatched specificOffset). Keep iterating with a
+  // small bound until we either reach a fixed point or confirm a 2-cycle hole.
+  let prevO = o2;
+  let curO = o3;
+  for (let i = 0; i < 8; i++) {
+    utcGuess = localTS - curO * 60 * 1000;
+    const nextO = tz.offset(utcGuess);
+    if (Number.isNaN(nextO)) {
+      return [NaN, NaN, false];
+    }
+    if (nextO === curO) {
+      return [utcGuess, curO, false];
+    }
+    if (nextO === prevO) {
+      return [localTS - Math.min(prevO, curO) * 60 * 1000, Math.max(prevO, curO), true];
+    }
+    prevO = curO;
+    curO = nextO;
+  }
+
+  // Fallback for pathological custom zones: guarantee returned offset matches tz.offset(ts)
+  const holeTS = localTS - Math.min(prevO, curO) * 60 * 1000;
+  const actualO = tz.offset(holeTS);
+  if (Number.isNaN(actualO)) {
+    return [NaN, NaN, false];
+  }
+  return [holeTS, actualO, true];
 }
 
 // convert an epoch timestamp into a calendar object with the given offset

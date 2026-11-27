@@ -113,31 +113,6 @@ export const DOCUMENTED_DIVERGENCES = Object.freeze({
 });
 
 export const TRACKED_OPEN_BUGS = Object.freeze({
-  // --- BUG-1 (Commit #3): fixOffset() single-step convergence & corrupt ghost DateTime ---
-  "creation:fromObject:normal-wall-mismatch": {
-    bugId: "BUG-1",
-    plannedCommit: "Commit #3 (fixOffset)",
-    summary:
-      "fixOffset() single-step convergence falsely treats existing normal wall time as hole and/or builds corrupt DateTime with mismatched o/c vs ts",
-  },
-  "creation:fromObject:normal-sub-minute-offset-mismatch": {
-    bugId: "BUG-1",
-    plannedCommit: "Commit #3 (fixOffset)",
-    summary:
-      "fixOffset() single-step convergence corrupts normal wall time near historical sub-minute offset transition",
-  },
-  "creation:fromISO:offset-plus-iana-mismatch": {
-    bugId: "BUG-1",
-    plannedCommit: "Commit #3 (fixOffset)",
-    summary: "fromISO('...±HH:MM[IANA]') hits fixOffset() single-step bug after discarding offset",
-  },
-  "creation:fromISO:roundtrip-extendedZone-fixOffset-hole": {
-    bugId: "BUG-1",
-    plannedCommit: "Commit #3 (fixOffset)",
-    summary:
-      "fromISO(dt.toISO({ extendedZone: true })) hits fixOffset() single-step false-hole bug on non-fold existing instant",
-  },
-
   // --- BUG-2 (Commit #4): fromISO discards numeric offset when [IANA] is present ---
   "creation:fromISO:roundtrip-extendedZone-loses-fold-instant": {
     bugId: "BUG-2",

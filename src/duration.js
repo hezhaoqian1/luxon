@@ -639,7 +639,7 @@ export default class Duration {
     if (!this.isValid) return null;
 
     const millis = this.toMillis();
-    if (millis < 0 || millis >= 86400000) return null;
+    if (!(millis >= 0 && millis < 86400000)) return null;
 
     opts = {
       suppressMilliseconds: false,

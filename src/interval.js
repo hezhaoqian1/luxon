@@ -294,10 +294,20 @@ export default class Interval {
 
       // if we overrode the user's choice for setZone earlier, make up for it now
       if (startIsValid && !setZone) {
-        start = start.setZone(zone);
+        try {
+          start = start.setZone(zone);
+          startIsValid = start.isValid;
+        } catch (err) {
+          startIsValid = false;
+        }
       }
       if (endIsValid && !setZone) {
-        end = end.setZone(zone);
+        try {
+          end = end.setZone(zone);
+          endIsValid = end.isValid;
+        } catch (err) {
+          endIsValid = false;
+        }
       }
 
       if (startIsValid && endIsValid) {
@@ -662,7 +672,7 @@ export default class Interval {
    * @return {boolean}
    */
   overlaps(other) {
-    if (!this.isValid || !other || !other.isValid) return false;
+    if (!this.isValid || !Interval.isInterval(other) || !other.isValid) return false;
     return !this.isEmpty() && !other.isEmpty() && this.e > other.s && this.s < other.e;
   }
 
@@ -672,7 +682,7 @@ export default class Interval {
    * @return {boolean}
    */
   abutsStart(other) {
-    if (!this.isValid || !other || !other.isValid) return false;
+    if (!this.isValid || !Interval.isInterval(other) || !other.isValid) return false;
     return +this.e === +other.s;
   }
 
@@ -682,7 +692,7 @@ export default class Interval {
    * @return {boolean}
    */
   abutsEnd(other) {
-    if (!this.isValid || !other || !other.isValid) return false;
+    if (!this.isValid || !Interval.isInterval(other) || !other.isValid) return false;
     return +other.e === +this.s;
   }
 
@@ -692,7 +702,7 @@ export default class Interval {
    * @return {boolean}
    */
   engulfs(other) {
-    if (!this.isValid || !other || !other.isValid) return false;
+    if (!this.isValid || !Interval.isInterval(other) || !other.isValid) return false;
     return this.s <= other.s && this.e >= other.e;
   }
 
@@ -702,7 +712,7 @@ export default class Interval {
    * @return {boolean}
    */
   equals(other) {
-    if (!this.isValid || !other || !other.isValid) {
+    if (!this.isValid || !Interval.isInterval(other) || !other.isValid) {
       return false;
     }
 
@@ -718,11 +728,8 @@ export default class Interval {
    */
   intersection(other) {
     if (!this.isValid) return this;
-    if (!other || !other.isValid) {
-      return other && other.isLuxonInterval
-        ? other
-        : Interval.invalid("missing or invalid interval");
-    }
+    if (!Interval.isInterval(other)) return Interval.invalid("missing or invalid interval");
+    if (!other.isValid) return other;
     const s = this.s > other.s ? this.s : other.s,
       e = this.e < other.e ? this.e : other.e;
 
@@ -741,11 +748,8 @@ export default class Interval {
    */
   union(other) {
     if (!this.isValid) return this;
-    if (!other || !other.isValid) {
-      return other && other.isLuxonInterval
-        ? other
-        : Interval.invalid("missing or invalid interval");
-    }
+    if (!Interval.isInterval(other)) return Interval.invalid("missing or invalid interval");
+    if (!other.isValid) return other;
     const s = this.s < other.s ? this.s : other.s,
       e = this.e > other.e ? this.e : other.e;
     return Interval.fromDateTimes(s, e);
@@ -762,7 +766,7 @@ export default class Interval {
    */
   static merge(intervals) {
     const [found, final] = intervals
-      .filter((i) => i && i.isValid)
+      .filter((i) => Interval.isInterval(i) && i.isValid)
       .sort((a, b) => a.s - b.s || a.e - b.e)
       .reduce(
         ([sofar, current], item) => {
@@ -795,7 +799,7 @@ export default class Interval {
 
     for (let idx = 0; idx < intervals.length; idx++) {
       const i = intervals[idx];
-      if (i && i.isValid) {
+      if (Interval.isInterval(i) && i.isValid) {
         flattened.push({ time: i.s, type: "s" }, { time: i.e, type: "e" });
       }
     }

@@ -2591,9 +2591,9 @@ export default class DateTime {
    * @return {boolean}
    */
   hasSame(otherDateTime, unit, opts) {
-    if (!this.isValid || !otherDateTime || !otherDateTime.isValid) return false;
-
+    if (!this.isValid) return false;
     const normalizedUnit = Duration.normalizeUnit(unit);
+    if (!DateTime.isDateTime(otherDateTime) || !otherDateTime.isValid) return false;
     const a = this.c;
     const b = otherDateTime.c;
     switch (normalizedUnit) {
@@ -2609,35 +2609,43 @@ export default class DateTime {
       }
       case "days":
         return a.year === b.year && a.month === b.month && a.day === b.day;
-      case "hours":
-        return a.year === b.year && a.month === b.month && a.day === b.day && a.hour === b.hour;
-      case "minutes":
-        return (
-          a.year === b.year &&
-          a.month === b.month &&
-          a.day === b.day &&
-          a.hour === b.hour &&
-          a.minute === b.minute
-        );
-      case "seconds":
-        return (
-          a.year === b.year &&
-          a.month === b.month &&
-          a.day === b.day &&
-          a.hour === b.hour &&
-          a.minute === b.minute &&
-          a.second === b.second
-        );
-      case "milliseconds":
-        return (
-          a.year === b.year &&
-          a.month === b.month &&
-          a.day === b.day &&
-          a.hour === b.hour &&
-          a.minute === b.minute &&
-          a.second === b.second &&
-          a.millisecond === b.millisecond
-        );
+      default:
+        // On a same-zone DST fall-back fold, two instants sharing wall-clock fields but
+        // differing in offset belong to distinct sub-day slots (e.g. 01:30-04 vs 01:30-05).
+        if (this.o !== otherDateTime.o && this.zone.equals(otherDateTime.zone)) {
+          return false;
+        }
+        switch (normalizedUnit) {
+          case "hours":
+            return a.year === b.year && a.month === b.month && a.day === b.day && a.hour === b.hour;
+          case "minutes":
+            return (
+              a.year === b.year &&
+              a.month === b.month &&
+              a.day === b.day &&
+              a.hour === b.hour &&
+              a.minute === b.minute
+            );
+          case "seconds":
+            return (
+              a.year === b.year &&
+              a.month === b.month &&
+              a.day === b.day &&
+              a.hour === b.hour &&
+              a.minute === b.minute &&
+              a.second === b.second
+            );
+          case "milliseconds":
+            return (
+              a.year === b.year &&
+              a.month === b.month &&
+              a.day === b.day &&
+              a.hour === b.hour &&
+              a.minute === b.minute &&
+              a.second === b.second &&
+              a.millisecond === b.millisecond
+            );
+        }
     }
   }
 

@@ -109,7 +109,13 @@ describe("Interval#count, DateTime#toRelativeCalendar, and DateTime#hasSame DST 
           const lhLate = DateTime.fromISO("2023-04-02T01:45:00+10:30[Australia/Lord_Howe]", {
             setZone: true,
           });
-          for (const unit of ["hour", "day", "month", "year"]) {
+          // Same-zone sub-day units distinguish DST fold offsets (matching upstream f427515);
+          // calendar units (day/month/year) remain true and symmetric across the fold.
+          expect(lhEarly.hasSame(lhEarly, "hour")).toBe(true);
+          expect(lhLate.hasSame(lhLate, "hour")).toBe(true);
+          expect(lhEarly.hasSame(lhLate, "hour")).toBe(false);
+          expect(lhLate.hasSame(lhEarly, "hour")).toBe(false);
+          for (const unit of ["day", "month", "year"]) {
             expect(lhEarly.hasSame(lhEarly, unit)).toBe(true);
             expect(lhLate.hasSame(lhLate, unit)).toBe(true);
             expect(lhEarly.hasSame(lhLate, unit)).toBe(true);
@@ -131,8 +137,8 @@ describe("Interval#count, DateTime#toRelativeCalendar, and DateTime#hasSame DST 
           expect(havNov1First.hasSame(havOct31, "day")).toBe(false);
           expect(havOct31.hasSame(havNov1First, "month")).toBe(false);
           expect(havNov1First.hasSame(havOct31, "month")).toBe(false);
-          expect(havNov1First.hasSame(havNov1Second, "hour")).toBe(true);
-          expect(havNov1Second.hasSame(havNov1First, "hour")).toBe(true);
+          expect(havNov1First.hasSame(havNov1Second, "hour")).toBe(false);
+          expect(havNov1Second.hasSame(havNov1First, "hour")).toBe(false);
           expect(havNov1First.hasSame(havNov1Second, "day")).toBe(true);
           expect(havNov1Second.hasSame(havNov1First, "day")).toBe(true);
 

@@ -186,7 +186,8 @@ describe("DateTime#startOf and #endOf across DST and timezone transitions", () =
             );
             expect(dt.hasSame(dt, "hour")).toBe(true);
           }
-          expect(lhFoldEarly.hasSame(lhFoldLate, "hour")).toBe(true);
+          expect(lhFoldEarly.hasSame(lhFoldLate, "hour")).toBe(false);
+          expect(lhFoldEarly.hasSame(lhFoldLate, "day")).toBe(true);
 
           // Australia/Lord_Howe 30-min spring-forward gap: 01:59:59.999+10:30 -> 02:30:00+11:00
           const lhGapBefore = DateTime.fromISO("2026-10-04T01:30:00+10:30[Australia/Lord_Howe]", {
@@ -227,7 +228,8 @@ describe("DateTime#startOf and #endOf across DST and timezone transitions", () =
             );
             expect(dt.hasSame(dt, "hour")).toBe(true);
           }
-          expect(nyEarly.hasSame(nyLate, "hour")).toBe(true);
+          expect(nyEarly.hasSame(nyLate, "hour")).toBe(false);
+          expect(nyEarly.hasSame(nyLate, "day")).toBe(true);
 
           // Pacific/Chatham non-hour-aligned spring-forward: 02:44:59.999+12:45 -> 03:45:00+13:45
           const chathamBefore = DateTime.fromISO("2026-09-27T02:30:00+12:45[Pacific/Chatham]", {

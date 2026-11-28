@@ -494,11 +494,23 @@ export default class Interval {
    */
   hasSame(unit) {
     if (!this.isValid) return false;
+    const normalizedUnit = Duration.normalizeUnit(unit);
     // For an empty interval, compare the endpoints directly so that endpoints
     // in different zones (with differing local unit values) are respected.
-    return this.isEmpty()
-      ? this.s.hasSame(this.e, unit)
-      : plusNoThrow(this.e, -1).hasSame(this.s, unit);
+    if (this.isEmpty()) {
+      return this.s.hasSame(this.e, normalizedUnit);
+    }
+    if (this.s.zone.equals(this.e.zone)) {
+      if (
+        (normalizedUnit === "hours" && this.e.ts - this.s.ts > 2 * HOUR_MS) ||
+        (normalizedUnit === "minutes" && this.e.ts - this.s.ts > 2 * MINUTE_MS) ||
+        (normalizedUnit === "seconds" && this.e.ts - this.s.ts > 2000)
+      ) {
+        return false;
+      }
+      return this.count(normalizedUnit) === 1;
+    }
+    return plusNoThrow(this.e, -1).hasSame(this.s, normalizedUnit);
   }
 
   /**

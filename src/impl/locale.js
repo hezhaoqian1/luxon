@@ -716,7 +716,17 @@ export default class Locale {
   }
 
   relFormatter(opts = {}) {
-    return new PolyRelFormatter(this.intl, this.isEnglish(), opts);
+    const effectiveNumberingSystem = opts.numberingSystem || this.numberingSystem;
+    const isLatinOrDefault =
+      effectiveNumberingSystem === null ||
+      (typeof effectiveNumberingSystem === "string" &&
+        effectiveNumberingSystem.toLowerCase() === "latn");
+    const canUseEnglishFallback = this.isEnglish() && isLatinOrDefault;
+    const intl =
+      !canUseEnglishFallback && opts.numberingSystem
+        ? intlConfigString(this.locale, opts.numberingSystem, this.outputCalendar)
+        : this.intl;
+    return new PolyRelFormatter(intl, canUseEnglishFallback, opts);
   }
 
   listFormatter(opts = {}) {
@@ -724,10 +734,16 @@ export default class Locale {
   }
 
   isEnglish() {
+    const lower = this.locale.toLowerCase();
+    if (lower === "en" || lower === "en-us") {
+      return true;
+    }
+    const resolved = getCachedIntResolvedOptions(this.intl).locale.toLowerCase();
     return (
-      this.locale === "en" ||
-      this.locale.toLowerCase() === "en-us" ||
-      getCachedIntResolvedOptions(this.intl).locale.startsWith("en-us")
+      resolved === "en" ||
+      resolved === "en-us" ||
+      resolved.startsWith("en-u-") ||
+      resolved.startsWith("en-us-")
     );
   }
 

@@ -58,6 +58,7 @@ import {
   singleOffsetCount,
   countSubDayUnitsInZone,
   isBuiltinTzdbZone,
+  isBuiltinIanaZone,
 } from "./impl/subdayCount.js";
 
 const INVALID = "Invalid DateTime";
@@ -988,6 +989,235 @@ let zoneOffsetTs;
  */
 const zoneOffsetGuessCache = new Map();
 
+const DST_MAX_SPAN_MS = 350 * DAY_MS;
+const DST_STAIR_SPAN_MS = 400 * DAY_MS;
+const DST_HALF_SPAN_MS = 175 * DAY_MS;
+const DST_PROBE_STEP_MS = 5 * DAY_MS;
+const DST_STAIR_SHORT_MS = 240 * DAY_MS;
+const DST_CACHE_MAX_ZONES = 512;
+const DST_CACHE_MAX_SEGMENTS_PER_ZONE = 8;
+const dstSegmentCache = new Map();
+
+function findOffsetTransition(zone, ts, curO, dir, maxSpanMs) {
+  if (!Number.isInteger(ts)) {
+    const truncated = Math.trunc(ts);
+    if (zone.offset(truncated) === curO) {
+      ts = truncated;
+    }
+  }
+  const limit = dir > 0 ? Math.min(MAX_DATE, ts + maxSpanMs) : Math.max(-MAX_DATE, ts - maxSpanMs);
+  let same = ts;
+  let probe = ts;
+
+  while (dir > 0 ? probe < limit : probe > limit) {
+    probe =
+      dir > 0
+        ? Math.min(limit, probe + DST_PROBE_STEP_MS)
+        : Math.max(limit, probe - DST_PROBE_STEP_MS);
+    const o = zone.offset(probe);
+    if (!Number.isFinite(o)) {
+      return null;
+    }
+    if (o !== curO) {
+      let lo = dir > 0 ? same : probe;
+      let hi = dir > 0 ? probe : same;
+
+      if (hi - lo > HOUR_MS) {
+        let hLo = Math.floor(lo / HOUR_MS);
+        let hHi = Math.floor(hi / HOUR_MS);
+        while (hHi - hLo > 1) {
+          const hMid = hLo + Math.floor((hHi - hLo) / 2);
+          const midO = zone.offset(hMid * HOUR_MS);
+          if (!Number.isFinite(midO)) {
+            return null;
+          }
+          if (dir > 0 ? midO === curO : midO !== curO) {
+            hLo = hMid;
+          } else {
+            hHi = hMid;
+          }
+        }
+        const tLeft = Math.max(lo, hLo * HOUR_MS);
+        const tRight = Math.min(hi, hHi * HOUR_MS);
+        if (tRight > tLeft) {
+          const rightO = zone.offset(tRight);
+          if (!Number.isFinite(rightO)) {
+            return null;
+          }
+          const rightIsPost = dir > 0 ? rightO !== curO : rightO === curO;
+          if (rightIsPost) {
+            const beforeO = zone.offset(tRight - 1);
+            if (!Number.isFinite(beforeO)) {
+              return null;
+            }
+            if (dir > 0 ? beforeO === curO : beforeO !== curO) {
+              return { ts: tRight, offset: dir > 0 ? rightO : beforeO };
+            }
+            lo = tLeft;
+            hi = tRight - 1;
+          } else {
+            lo = tRight;
+          }
+        }
+      }
+
+      while (hi - lo > 1) {
+        const mid = lo + Math.floor((hi - lo) / 2);
+        if (mid <= lo || mid >= hi) {
+          break;
+        }
+        const midO = zone.offset(mid);
+        if (!Number.isFinite(midO)) {
+          return null;
+        }
+        if (dir > 0 ? midO === curO : midO !== curO) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+
+      const adjO = zone.offset(dir > 0 ? hi : lo);
+      if (!Number.isFinite(adjO)) {
+        return null;
+      }
+      return { ts: hi, offset: adjO };
+    }
+    same = probe;
+  }
+
+  return null;
+}
+
+function cacheDstSegment(zoneName, start, end, o, isDST) {
+  if (start >= end) {
+    return;
+  }
+  let segs = dstSegmentCache.get(zoneName);
+  if (segs === undefined) {
+    if (dstSegmentCache.size >= DST_CACHE_MAX_ZONES) {
+      dstSegmentCache.clear();
+    }
+    segs = [];
+    dstSegmentCache.set(zoneName, segs);
+  }
+  if (segs.length >= DST_CACHE_MAX_SEGMENTS_PER_ZONE) {
+    segs.shift();
+  }
+  segs.push({ start, end, o, isDST });
+}
+
+function computeIsInDST(zone, ts, o) {
+  if (!Number.isInteger(ts)) {
+    const truncated = Math.trunc(ts);
+    if (zone.offset(truncated) === o) {
+      ts = truncated;
+    }
+  }
+  const canCache =
+    isBuiltinIanaZone(zone) &&
+    Number.isInteger(ts) &&
+    ts > -MAX_DATE + DST_STAIR_SPAN_MS &&
+    ts < MAX_DATE - 2 * DST_MAX_SPAN_MS;
+  const cacheKey = canCache ? zone.zoneName : null;
+  if (canCache) {
+    const segs = dstSegmentCache.get(cacheKey);
+    if (segs !== undefined) {
+      for (let i = segs.length - 1; i >= 0; i--) {
+        const seg = segs[i];
+        if (ts >= seg.start && ts < seg.end && seg.o === o) {
+          return seg.isDST;
+        }
+      }
+    }
+  }
+
+  const next = findOffsetTransition(zone, ts, o, 1, DST_MAX_SPAN_MS);
+  if (!next) {
+    if (canCache) {
+      const prevNear = findOffsetTransition(zone, ts, o, -1, DST_HALF_SPAN_MS);
+      const safeStart = prevNear ? prevNear.ts : ts - DST_HALF_SPAN_MS;
+      const farNext = findOffsetTransition(zone, ts + DST_MAX_SPAN_MS, o, 1, DST_HALF_SPAN_MS);
+      const safeEnd = farNext ? farNext.ts - DST_MAX_SPAN_MS : ts + DST_HALF_SPAN_MS;
+      cacheDstSegment(cacheKey, safeStart, safeEnd, o, false);
+    }
+    return false;
+  }
+
+  if (next.offset > o) {
+    if (next.offset - o >= 720) {
+      const prev = findOffsetTransition(zone, ts, o, -1, DST_MAX_SPAN_MS);
+      if (prev && prev.offset < o) {
+        const next2 = findOffsetTransition(zone, next.ts, next.offset, 1, DST_MAX_SPAN_MS);
+        const isDST = Boolean(
+          next2 && next2.offset < next.offset && next2.ts - prev.ts < DST_MAX_SPAN_MS
+        );
+        if (canCache) {
+          cacheDstSegment(cacheKey, prev.ts, next.ts, o, isDST);
+        }
+        return isDST;
+      }
+    }
+    if (canCache && next.offset - o < 720) {
+      cacheDstSegment(cacheKey, ts, next.ts, o, false);
+    }
+    return false;
+  }
+
+  const prev = findOffsetTransition(zone, ts, o, -1, DST_STAIR_SPAN_MS);
+  if (!prev) {
+    if (canCache) {
+      cacheDstSegment(cacheKey, ts, next.ts, o, false);
+    }
+    return false;
+  }
+
+  if (prev.offset < o) {
+    const isDST = next.ts - prev.ts < DST_MAX_SPAN_MS;
+    if (canCache) {
+      cacheDstSegment(cacheKey, prev.ts, next.ts, o, isDST);
+    }
+    return isDST;
+  }
+
+  if (next.ts - prev.ts >= DST_STAIR_SPAN_MS) {
+    if (canCache) {
+      cacheDstSegment(cacheKey, prev.ts, next.ts, o, false);
+    }
+    return false;
+  }
+
+  const next2 = findOffsetTransition(zone, next.ts, next.offset, 1, DST_MAX_SPAN_MS);
+  if (!next2 || next2.offset <= next.offset) {
+    if (canCache) {
+      cacheDstSegment(cacheKey, prev.ts, next.ts, o, false);
+    }
+    return false;
+  }
+
+  const valleyLen = next2.ts - next.ts;
+  if (valleyLen >= DST_MAX_SPAN_MS) {
+    if (canCache) {
+      cacheDstSegment(cacheKey, prev.ts, next.ts, o, false);
+    }
+    return false;
+  }
+
+  if (next.ts - prev.ts < DST_STAIR_SHORT_MS) {
+    if (canCache) {
+      cacheDstSegment(cacheKey, prev.ts, next.ts, o, true);
+    }
+    return true;
+  }
+
+  const splitTs = Math.min(next.ts, Math.max(prev.ts + valleyLen, next.ts - DST_MAX_SPAN_MS));
+  if (canCache) {
+    cacheDstSegment(cacheKey, prev.ts, splitTs, o, false);
+    cacheDstSegment(cacheKey, splitTs, next.ts, o, true);
+  }
+  return ts >= splitTs;
+}
+
 /**
  * A DateTime is an immutable data structure representing a specific date and time and accompanying methods. It contains class and instance methods for creating, parsing, interrogating, transforming, and formatting them.
  *
@@ -1565,6 +1795,7 @@ export default class DateTime {
   static resetCache() {
     zoneOffsetTs = undefined;
     zoneOffsetGuessCache.clear();
+    dstSegmentCache.clear();
   }
 
   // INFO
@@ -1906,13 +2137,10 @@ export default class DateTime {
    * @type {boolean}
    */
   get isInDST() {
-    if (this.isOffsetFixed) {
+    if (!this.isValid || this.isOffsetFixed) {
       return false;
     } else {
-      return (
-        this.offset > setNoThrow(this, { month: 1, day: 1 }).offset ||
-        this.offset > setNoThrow(this, { month: 5 }).offset
-      );
+      return computeIsInDST(this.zone, this.ts, this.o);
     }
   }
 

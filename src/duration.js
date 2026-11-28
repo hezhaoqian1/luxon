@@ -171,13 +171,46 @@ function removeZeroes(vals) {
   return newVals;
 }
 
-// Render a number for toISO(). JS prints very small magnitudes in exponential
-// notation (e.g. `1e-7`), which is not valid ISO 8601 and which fromISO() cannot
-// parse, so expand those to a plain decimal. (toFixed keeps exponential notation
-// for magnitudes >= 1e21, so very large durations are left untouched here.)
+// Render a finite number for toISO() as a plain decimal without exponential notation
+// or "-0" emission, expanding both tiny (< 1e-6) and huge (>= 1e21) JS numbers via
+// pure string digit shifting.
 function toISONumber(value) {
+  if (value === 0) return "0";
   const str = `${value}`;
-  return str.includes("e") ? value.toFixed(20).replace(/\.?0+$/, "") : str;
+  const eIdx = str.indexOf("e");
+  if (eIdx === -1) return str;
+  const neg = str[0] === "-";
+  const mantissa = str.slice(neg ? 1 : 0, eIdx);
+  const exp = parseInt(str.slice(eIdx + 1), 10);
+  const dotIdx = mantissa.indexOf(".");
+  const digits = dotIdx === -1 ? mantissa : mantissa.slice(0, dotIdx) + mantissa.slice(dotIdx + 1);
+  const intDigits = (dotIdx === -1 ? mantissa.length : dotIdx) + exp;
+  let out;
+  if (intDigits <= 0) {
+    out = "0." + "0".repeat(-intDigits) + digits;
+  } else if (intDigits >= digits.length) {
+    out = digits + "0".repeat(intDigits - digits.length);
+  } else {
+    out = digits.slice(0, intDigits) + "." + digits.slice(intDigits);
+  }
+  return neg ? "-" + out : out;
+}
+
+// Multiply a plain integer decimal string by a small positive integer (2..9) without float overflow.
+function multiplyIntString(str, factor) {
+  const neg = str[0] === "-";
+  const digits = neg ? str.slice(1) : str;
+  let carry = 0;
+  let out = "";
+  for (let i = digits.length - 1; i >= 0; i--) {
+    const prod = (digits.charCodeAt(i) - 48) * factor + carry;
+    out = (prod % 10) + out;
+    carry = Math.floor(prod / 10);
+  }
+  if (carry > 0) {
+    out = carry + out;
+  }
+  return neg ? "-" + out : out;
 }
 
 /**
@@ -538,18 +571,50 @@ export default class Duration {
 
     let s = "P";
     if (this.years !== 0) s += toISONumber(this.years) + "Y";
-    if (this.months !== 0 || this.quarters !== 0)
-      s += toISONumber(this.months + this.quarters * 3) + "M";
+    if (this.months !== 0 || this.quarters !== 0) {
+      let months = this.months + this.quarters * 3;
+      let monthStr;
+      if (!Number.isFinite(months)) {
+        const scaledMonths = this.months / 8 + (this.quarters / 8) * 3;
+        if (Number.isFinite(scaledMonths)) {
+          months = scaledMonths * 8;
+          monthStr = Number.isFinite(months)
+            ? toISONumber(months)
+            : multiplyIntString(toISONumber(scaledMonths), 8);
+        } else {
+          monthStr = toISONumber(scaledMonths);
+        }
+      } else {
+        monthStr = toISONumber(months);
+      }
+      s += monthStr + "M";
+    }
     if (this.weeks !== 0) s += toISONumber(this.weeks) + "W";
     if (this.days !== 0) s += toISONumber(this.days) + "D";
     if (this.hours !== 0 || this.minutes !== 0 || this.seconds !== 0 || this.milliseconds !== 0)
       s += "T";
     if (this.hours !== 0) s += toISONumber(this.hours) + "H";
     if (this.minutes !== 0) s += toISONumber(this.minutes) + "M";
-    if (this.seconds !== 0 || this.milliseconds !== 0)
+    if (this.seconds !== 0 || this.milliseconds !== 0) {
       // this will handle "floating point madness" by removing extra decimal places
       // https://stackoverflow.com/questions/588004/is-floating-point-math-broken
-      s += toISONumber(roundTo(this.seconds + this.milliseconds / 1000, 3)) + "S";
+      let secs = this.seconds + this.milliseconds / 1000;
+      let secStr;
+      if (!Number.isFinite(secs)) {
+        const scaledSecs = this.seconds / 2 + this.milliseconds / 2000;
+        if (Number.isFinite(scaledSecs)) {
+          secs = scaledSecs * 2;
+          secStr = Number.isFinite(secs)
+            ? toISONumber(secs)
+            : multiplyIntString(toISONumber(scaledSecs), 2);
+        } else {
+          secStr = toISONumber(scaledSecs);
+        }
+      } else {
+        secStr = toISONumber(Number.isInteger(secs) ? secs : roundTo(secs, 3));
+      }
+      s += secStr + "S";
+    }
     if (s === "P") s += "T0S";
     return s;
   }

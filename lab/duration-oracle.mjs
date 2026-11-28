@@ -127,29 +127,6 @@ export const DOCUMENTED_DURATION_SEMANTICS = Object.freeze({
  * from TRACKED_DURATION_BUGS so both default mode and `--strict` enforce zero regression.
  */
 export const TRACKED_DURATION_BUGS = Object.freeze({
-  // --- Duration-Batch-B: ISO 8601 parsing & serialization ---
-  toISO_emits_scientific_notation_ge_1e21: {
-    severity: "P1",
-    plannedBatch: "Duration-Batch-B",
-    method: "Duration#toISO",
-    summary:
-      "FUZZ-4: Duration#toISO() emits scientific notation (e.g. 'P1e+21Y') for magnitudes >= 1e21 because toFixed() keeps exponent form >= 1e21.",
-  },
-  toISO_seconds_roundTo_overflow_infinity: {
-    severity: "P1",
-    plannedBatch: "Duration-Batch-B",
-    method: "Duration#toISO",
-    summary:
-      "Duration#toISO() calls roundTo(seconds + milliseconds / 1000, 3) which multiplies by 1000 and overflows >= 1e306 seconds into 'PTInfinityS'.",
-  },
-  toISO_tiny_negative_emits_negative_zero_string: {
-    severity: "P2",
-    plannedBatch: "Duration-Batch-B",
-    method: "Duration#toISO",
-    summary:
-      "Duration#toISO() on tiny negative values (< 1e-20, e.g. -1e-22) truncates via toFixed(20) to '-0', emitting 'P-0D'.",
-  },
-
   // --- Duration-Batch-C: Invalid propagation, DateTime forwarding, API guards ---
   reconfigure_resurrects_invalid_duration: {
     severity: "P0",

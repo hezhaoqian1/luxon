@@ -124,6 +124,54 @@ function parseLocaleString(localeStr) {
   }
 }
 
+function hasUnicodeNuKey(localeStr) {
+  if (!localeStr) {
+    return false;
+  }
+
+  const subtags = localeStr.split("-");
+  if (subtags[0].toLowerCase() === "x") {
+    return false;
+  }
+
+  let uIdx = -1;
+  for (let i = 1; i < subtags.length; i++) {
+    const lower = subtags[i].toLowerCase();
+    if (lower === "x") {
+      return false;
+    }
+    if (lower === "u") {
+      uIdx = i;
+      break;
+    }
+  }
+  if (uIdx === -1) {
+    return false;
+  }
+
+  let uEnd = uIdx + 1;
+  while (uEnd < subtags.length && subtags[uEnd].length > 1) {
+    uEnd++;
+  }
+
+  let i = uIdx + 1;
+  // Skip leading Unicode attributes (>= 3 chars before the first 2-char key).
+  while (i < uEnd && subtags[i].length > 2) {
+    i++;
+  }
+  while (i < uEnd) {
+    if (subtags[i].length === 2 && subtags[i].toLowerCase() === "nu") {
+      return i + 1 < uEnd && subtags[i + 1].length > 2;
+    }
+    i++;
+    while (i < uEnd && subtags[i].length > 2) {
+      i++;
+    }
+  }
+
+  return false;
+}
+
 function intlConfigString(localeStr, numberingSystem, outputCalendar) {
   if (!outputCalendar && !numberingSystem) {
     return localeStr;
@@ -408,14 +456,28 @@ export default class Locale {
     );
   }
 
-  static create(locale, numberingSystem, outputCalendar, weekSettings, defaultToEN = false) {
+  static create(
+    locale,
+    numberingSystem,
+    outputCalendar,
+    weekSettings,
+    defaultToEN = false,
+    explicitNumberingSystem
+  ) {
     const specifiedLocale = locale || Settings.defaultLocale;
     // the system locale is useful for human-readable strings but annoying for parsing/formatting known formats
     const localeR = specifiedLocale || (defaultToEN ? "en-US" : systemLocale());
     const numberingSystemR = numberingSystem || Settings.defaultNumberingSystem;
     const outputCalendarR = outputCalendar || Settings.defaultOutputCalendar;
     const weekSettingsR = validateWeekSettings(weekSettings) || Settings.defaultWeekSettings;
-    return new Locale(localeR, numberingSystemR, outputCalendarR, weekSettingsR, specifiedLocale);
+    return new Locale(
+      localeR,
+      numberingSystemR,
+      outputCalendarR,
+      weekSettingsR,
+      specifiedLocale,
+      explicitNumberingSystem
+    );
   }
 
   static resetCache() {
@@ -431,11 +493,22 @@ export default class Locale {
     return Locale.create(locale, numberingSystem, outputCalendar, weekSettings);
   }
 
-  constructor(locale, numbering, outputCalendar, weekSettings, specifiedLocale) {
+  constructor(
+    locale,
+    numbering,
+    outputCalendar,
+    weekSettings,
+    specifiedLocale,
+    explicitNumberingSystem
+  ) {
     const [parsedLocale, parsedNumberingSystem, parsedOutputCalendar] = parseLocaleString(locale);
 
     this.locale = parsedLocale;
     this.numberingSystem = numbering || parsedNumberingSystem || null;
+    this.explicitNumberingSystem =
+      explicitNumberingSystem !== undefined
+        ? explicitNumberingSystem || hasUnicodeNuKey(parsedLocale)
+        : Boolean(numbering || hasUnicodeNuKey(parsedLocale));
     this.outputCalendar = outputCalendar || parsedOutputCalendar || null;
     this.weekSettings = weekSettings;
     this.intl = intlConfigString(this.locale, this.numberingSystem, this.outputCalendar);
@@ -447,6 +520,7 @@ export default class Locale {
 
     this.specifiedLocale = specifiedLocale;
     this.fastNumbersCached = null;
+    this.resolvedNumberingSystemCached = null;
   }
 
   get fastNumbers() {
@@ -455,6 +529,31 @@ export default class Locale {
     }
 
     return this.fastNumbersCached;
+  }
+
+  resolvedNumberingSystem() {
+    if (this.resolvedNumberingSystemCached !== null) {
+      return this.resolvedNumberingSystemCached;
+    }
+
+    let resolved;
+    if (this.numberingSystem) {
+      resolved = this.numberingSystem;
+    } else {
+      const lower = this.locale ? this.locale.toLowerCase() : "";
+      if (!lower || lower === "en" || lower.startsWith("en-")) {
+        resolved = "latn";
+      } else {
+        try {
+          resolved = getCachedIntResolvedOptions(this.locale).numberingSystem || "latn";
+        } catch (e) {
+          resolved = "latn";
+        }
+      }
+    }
+
+    this.resolvedNumberingSystemCached = resolved;
+    return resolved;
   }
 
   listingMode() {
@@ -469,12 +568,18 @@ export default class Locale {
     if (!alts || Object.getOwnPropertyNames(alts).length === 0) {
       return this;
     } else {
+      const explicitNs = alts.numberingSystem
+        ? true
+        : this.numberingSystem
+        ? this.explicitNumberingSystem
+        : undefined;
       return Locale.create(
         alts.locale || this.specifiedLocale,
         alts.numberingSystem || this.numberingSystem,
         alts.outputCalendar || this.outputCalendar,
         validateWeekSettings(alts.weekSettings) || this.weekSettings,
-        alts.defaultToEN || false
+        alts.defaultToEN || false,
+        explicitNs
       );
     }
   }

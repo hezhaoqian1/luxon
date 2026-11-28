@@ -99,20 +99,41 @@ export function resetDigitRegexCache() {
   digitRegexCache.clear();
 }
 
-export function digitRegex({ numberingSystem }, append = "") {
-  const ns =
-    numberingSystem && Object.prototype.hasOwnProperty.call(numberingSystems, numberingSystem)
-      ? numberingSystem
-      : "latn";
+export function digitRegex(loc, append = "") {
+  let cacheKey;
+  let implicitNs = null;
 
-  let appendCache = digitRegexCache.get(ns);
+  if (loc && loc.numberingSystem && loc.explicitNumberingSystem !== false) {
+    cacheKey = Object.prototype.hasOwnProperty.call(numberingSystems, loc.numberingSystem)
+      ? loc.numberingSystem
+      : "latn";
+  } else {
+    const resolved =
+      loc && typeof loc.resolvedNumberingSystem === "function"
+        ? loc.resolvedNumberingSystem()
+        : null;
+    if (
+      resolved &&
+      resolved !== "latn" &&
+      Object.prototype.hasOwnProperty.call(numberingSystems, resolved)
+    ) {
+      implicitNs = resolved;
+      cacheKey = `${resolved}|latn`;
+    } else {
+      cacheKey = "latn";
+    }
+  }
+
+  let appendCache = digitRegexCache.get(cacheKey);
   if (appendCache === undefined) {
     appendCache = new Map();
-    digitRegexCache.set(ns, appendCache);
+    digitRegexCache.set(cacheKey, appendCache);
   }
   let regex = appendCache.get(append);
   if (regex === undefined) {
-    regex = new RegExp(`${numberingSystems[ns]}${append}`);
+    regex = implicitNs
+      ? new RegExp(`(?:${numberingSystems[implicitNs]}${append}|\\d${append})`)
+      : new RegExp(`${numberingSystems[cacheKey]}${append}`);
     appendCache.set(append, regex);
   }
 

@@ -128,20 +128,6 @@ export const DOCUMENTED_DURATION_SEMANTICS = Object.freeze({
  */
 export const TRACKED_DURATION_BUGS = Object.freeze({
   // --- Duration-Batch-C: Invalid propagation, DateTime forwarding, API guards ---
-  datetime_plus_invalid_duration_throws: {
-    severity: "P1",
-    plannedBatch: "Duration-Batch-C",
-    method: "DateTime#plus",
-    summary:
-      "DateTime#plus(Duration.invalid(...)) throws InvalidArgumentError ('Invalid unit value NaN') instead of returning Invalid DateTime.",
-  },
-  datetime_minus_invalid_duration_throws: {
-    severity: "P1",
-    plannedBatch: "Duration-Batch-C",
-    method: "DateTime#minus",
-    summary:
-      "DateTime#minus(Duration.invalid(...)) throws InvalidArgumentError ('Invalid unit value NaN') instead of returning Invalid DateTime.",
-  },
   datetime_plus_minus_drops_duration_conversionAccuracy: {
     severity: "P1",
     plannedBatch: "Duration-Batch-C",

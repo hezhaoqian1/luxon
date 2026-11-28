@@ -763,6 +763,13 @@ function setZoneNoThrow(
 export function plusNoThrow(inst, duration) {
   if (!inst.isValid) return inst;
   const dur = Duration.fromDurationLike(duration);
+  if (!dur.isValid) {
+    const invalid =
+      dur.invalid instanceof Invalid
+        ? dur.invalid
+        : new Invalid(dur.invalidReason || "invalid duration", dur.invalidExplanation || null);
+    return new DateTime({ invalid });
+  }
   return clone(inst, adjustTime(inst, dur));
 }
 

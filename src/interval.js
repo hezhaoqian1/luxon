@@ -1,7 +1,7 @@
-import DateTime, { friendlyDateTime, parseDataToDateTime } from "./datetime.js";
+import DateTime, { friendlyDateTime, parseDataToDateTime, plusNoThrow } from "./datetime.js";
 import Duration from "./duration.js";
 import Settings from "./settings.js";
-import { InvalidArgumentError, InvalidDateTimeError, InvalidIntervalError } from "./errors.js";
+import { InvalidArgumentError, InvalidIntervalError } from "./errors.js";
 import Invalid from "./impl/invalid.js";
 import Formatter from "./impl/formatter.js";
 import * as Formats from "./impl/formats.js";
@@ -36,17 +36,6 @@ function civilYearMonthFromDayNumber(z) {
   const month = mp + (mp < 10 ? 3 : -9);
   const year = y + (month <= 2 ? 1 : 0);
   return { year, month };
-}
-
-function safePlus(dt, dur) {
-  try {
-    return dt.plus(dur);
-  } catch (e) {
-    if (e instanceof InvalidDateTimeError) {
-      return null;
-    }
-    throw e;
-  }
 }
 
 // checks if the start is equal to or before the end
@@ -182,7 +171,7 @@ export default class Interval {
   static after(start, duration) {
     const dur = Duration.fromDurationLike(duration),
       dt = friendlyDateTime(start);
-    return Interval.fromDateTimes(dt, dt.plus(dur));
+    return Interval.fromDateTimes(dt, plusNoThrow(dt, dur));
   }
 
   /**
@@ -194,7 +183,7 @@ export default class Interval {
   static before(end, duration) {
     const dur = Duration.fromDurationLike(duration),
       dt = friendlyDateTime(end);
-    return Interval.fromDateTimes(dt.minus(dur), dt);
+    return Interval.fromDateTimes(plusNoThrow(dt, dur.negate()), dt);
   }
 
   /**
@@ -507,7 +496,9 @@ export default class Interval {
     if (!this.isValid) return false;
     // For an empty interval, compare the endpoints directly so that endpoints
     // in different zones (with differing local unit values) are respected.
-    return this.isEmpty() ? this.s.hasSame(this.e, unit) : this.e.minus(1).hasSame(this.s, unit);
+    return this.isEmpty()
+      ? this.s.hasSame(this.e, unit)
+      : plusNoThrow(this.e, -1).hasSame(this.s, unit);
   }
 
   /**
@@ -621,7 +612,7 @@ export default class Interval {
     while (+s < +this.e) {
       const scaled = dur.mapUnits((x) => x * idx);
       const allScaledFinite = Object.values(scaled.values).every(Number.isFinite);
-      const added = allScaledFinite ? safePlus(this.s, scaled) : null;
+      const added = allScaledFinite ? plusNoThrow(this.s, scaled) : null;
       if (!added || !added.isValid) {
         if (allNonNegative) {
           results.push(Interval.fromDateTimes(s, this.e));
@@ -631,7 +622,7 @@ export default class Interval {
           return [];
         }
         const negOnly = scaled.mapUnits((x) => (x < 0 ? x : 0));
-        const negPart = safePlus(this.s, negOnly);
+        const negPart = plusNoThrow(this.s, negOnly);
         const upperLimit = MAX_DATE - Math.max(0, Math.round(this.s.o * MINUTE_MS));
         if (negPart && negPart.isValid && +this.s + durMs * idx >= Math.min(upperLimit, +this.e)) {
           results.push(Interval.fromDateTimes(s, this.e));
@@ -677,12 +668,12 @@ export default class Interval {
     }
 
     const partMs = (+this.e - +this.s) / numberOfParts,
-      fracMs = Number.isInteger(+this.s) ? 0 : +this.s - +this.s.plus(0),
+      fracMs = Number.isInteger(+this.s) ? 0 : +this.s - +plusNoThrow(this.s, 0),
       results = [];
     let { s } = this;
 
     for (let i = 1; i < numberOfParts; i++) {
-      const next = this.s.plus({ milliseconds: fracMs + partMs * i });
+      const next = plusNoThrow(this.s, { milliseconds: fracMs + partMs * i });
       if (!next.isValid || +next <= +s || +next >= +this.e) {
         return [];
       }

@@ -108,9 +108,12 @@ function clone(inst, alts) {
   return new DateTime({ ...current, ...alts, old: current });
 }
 
+function returnOrInvalid(dt) {
+  return dt.isValid ? dt : DateTime.invalid(dt.invalid);
+}
+
 function cloneOrInvalid(inst, alts) {
-  const res = clone(inst, alts);
-  return res.isValid ? res : DateTime.invalid(res.invalid);
+  return returnOrInvalid(clone(inst, alts));
 }
 
 // find the right offset a given local time. The o input is our guess, which determines which
@@ -731,8 +734,114 @@ function quickDT(obj, opts) {
     ts = Settings.now();
   }
 
-  return new DateTime({ ts, zone, loc, o, wasHole });
+  return returnOrInvalid(new DateTime({ ts, zone, loc, o, wasHole }));
 }
+
+function setZoneNoThrow(
+  inst,
+  zone = "default",
+  { keepLocalTime = false, keepCalendarTime = false } = {}
+) {
+  if (!inst.isValid) return inst;
+  zone = normalizeZone(zone, Settings.defaultZone);
+  if (zone.equals(inst.zone)) {
+    return inst;
+  } else if (!zone.isValid) {
+    return new DateTime({ invalid: unsupportedZone(zone) });
+  } else {
+    let newTS = inst.ts;
+    let wasHole = false;
+    if (keepLocalTime || keepCalendarTime) {
+      const offsetGuess = zone.offset(inst.ts);
+      const asObj = inst.toObject();
+      [newTS, , wasHole] = objToTS(asObj, offsetGuess, zone);
+    }
+    return clone(inst, { ts: newTS, zone, wasHole });
+  }
+}
+
+export function plusNoThrow(inst, duration) {
+  if (!inst.isValid) return inst;
+  const dur = Duration.fromDurationLike(duration);
+  return clone(inst, adjustTime(inst, dur));
+}
+
+function setNoThrow(inst, values) {
+  if (!inst.isValid) return inst;
+
+  const normalized = normalizeObject(values, normalizeUnitWithLocalWeeks);
+  const { minDaysInFirstWeek, startOfWeek } = usesLocalWeekValues(normalized, inst.loc);
+
+  const settingWeekStuff =
+      !isUndefined(normalized.weekYear) ||
+      !isUndefined(normalized.weekNumber) ||
+      !isUndefined(normalized.weekday),
+    containsOrdinal = !isUndefined(normalized.ordinal),
+    containsGregorYear = !isUndefined(normalized.year),
+    containsGregorMD = !isUndefined(normalized.month) || !isUndefined(normalized.day),
+    containsGregor = containsGregorYear || containsGregorMD,
+    definiteWeekDef = normalized.weekYear || normalized.weekNumber;
+
+  if ((containsGregor || containsOrdinal) && definiteWeekDef) {
+    throw new ConflictingSpecificationError(
+      "Can't mix weekYear/weekNumber units with year/month/day or ordinals"
+    );
+  }
+
+  if (containsGregorMD && containsOrdinal) {
+    throw new ConflictingSpecificationError("Can't mix ordinal dates with month/day");
+  }
+
+  let mixed;
+  if (settingWeekStuff) {
+    mixed = weekToGregorian(
+      { ...gregorianToWeek(inst.c, minDaysInFirstWeek, startOfWeek), ...normalized },
+      minDaysInFirstWeek,
+      startOfWeek
+    );
+  } else if (!isUndefined(normalized.ordinal)) {
+    mixed = ordinalToGregorian({ ...gregorianToOrdinal(inst.c), ...normalized });
+  } else {
+    mixed = { ...inst.toObject(), ...normalized };
+
+    // if we didn't set the day but we ended up on an overflow date,
+    // use the last day of the right month
+    if (isUndefined(normalized.day)) {
+      mixed.day = Math.min(daysInMonth(mixed.year, mixed.month), mixed.day);
+    }
+  }
+
+  const [ts, o, wasHole] = objToTS(mixed, inst.o, inst.zone);
+  return clone(inst, { ts, o, wasHole });
+}
+
+function startOfNoThrow(inst, unit, { useLocaleWeeks = false } = {}) {
+  if (!inst.isValid) return inst;
+
+  const normalizedUnit = Duration.normalizeUnit(unit);
+  if (normalizedUnit === "milliseconds") {
+    return inst;
+  }
+
+  if (normalizedUnit === "hours" || normalizedUnit === "minutes" || normalizedUnit === "seconds") {
+    const [ts, o] = findSubdayStart(inst.ts, inst.o, inst.c, inst.zone, normalizedUnit);
+    return clone(inst, { ts, o, wasHole: false });
+  }
+
+  const localTS = calendarUnitStartLocalTS(inst, normalizedUnit, useLocaleWeeks, false);
+  if (inst.zone.isUniversal) {
+    return clone(inst, { ts: localTS - inst.o * 60000, o: inst.o, wasHole: false });
+  }
+
+  let oBefore = inst.zone.offset(localTS - DAY_MS);
+  if (Number.isNaN(oBefore)) {
+    oBefore = inst.o;
+  }
+  const [ts, o, wasHole] = resolveCalendarBoundary(localTS, oBefore, inst.zone);
+  return clone(inst, { ts, o, wasHole });
+}
+
+const diffHelpers = { plus: plusNoThrow, setZone: setZoneNoThrow };
 
 function diffRelative(start, end, opts) {
   const round = isUndefined(opts.round) ? true : opts.round,
@@ -786,8 +895,8 @@ function diffRelative(start, end, opts) {
               return (end.ts >= start.ts ? 1 : -1) * (count - 1);
             }
           }
-          const startAligned = start.startOf(normalizedUnit);
-          const endAligned = end.startOf(normalizedUnit);
+          const startAligned = startOfNoThrow(start, normalizedUnit);
+          const endAligned = startOfNoThrow(end, normalizedUnit);
           if (
             startAligned.zone.equals(endAligned.zone) &&
             (normalizedUnit === "years" ||
@@ -796,11 +905,20 @@ function diffRelative(start, end, opts) {
               normalizedUnit === "weeks" ||
               normalizedUnit === "days")
           ) {
-            const startWall = startAligned.toUTC(0, { keepLocalTime: true }).startOf("day");
-            const endWall = endAligned.toUTC(0, { keepLocalTime: true }).startOf("day");
+            const startWall = startOfNoThrow(
+              setZoneNoThrow(startAligned, FixedOffsetZone.utcInstance, { keepLocalTime: true }),
+              "day"
+            );
+            const endWall = startOfNoThrow(
+              setZoneNoThrow(endAligned, FixedOffsetZone.utcInstance, { keepLocalTime: true }),
+              "day"
+            );
             if (startWall.isValid && endWall.isValid) {
               return endWall.diff(startWall, normalizedUnit).get(normalizedUnit);
             }
+          }
+          if (start.isValid && end.isValid && (!startAligned.isValid || !endAligned.isValid)) {
+            return NaN;
           }
           return endAligned.diff(startAligned, normalizedUnit).get(normalizedUnit);
         } else return 0;
@@ -953,7 +1071,7 @@ export default class DateTime {
    * @return {DateTime}
    */
   static now() {
-    return new DateTime({});
+    return returnOrInvalid(new DateTime({}));
   }
 
   /**
@@ -1034,11 +1152,13 @@ export default class DateTime {
       return DateTime.invalid(unsupportedZone(zoneToUse));
     }
 
-    return new DateTime({
-      ts: ts,
-      zone: zoneToUse,
-      loc: Locale.fromObject(options),
-    });
+    return returnOrInvalid(
+      new DateTime({
+        ts: ts,
+        zone: zoneToUse,
+        loc: Locale.fromObject(options),
+      })
+    );
   }
 
   /**
@@ -1061,11 +1181,13 @@ export default class DateTime {
       // this isn't perfect because we can still end up out of range because of additional shifting, but it's a start
       return DateTime.invalid("Timestamp out of range");
     } else {
-      return new DateTime({
-        ts: milliseconds,
-        zone: normalizeZone(options.zone, Settings.defaultZone),
-        loc: Locale.fromObject(options),
-      });
+      return returnOrInvalid(
+        new DateTime({
+          ts: milliseconds,
+          zone: normalizeZone(options.zone, Settings.defaultZone),
+          loc: Locale.fromObject(options),
+        })
+      );
     }
   }
 
@@ -1084,11 +1206,13 @@ export default class DateTime {
     if (!isNumber(seconds)) {
       throw new InvalidArgumentError("fromSeconds requires a numerical input");
     } else {
-      return new DateTime({
-        ts: seconds * 1000,
-        zone: normalizeZone(options.zone, Settings.defaultZone),
-        loc: Locale.fromObject(options),
-      });
+      return returnOrInvalid(
+        new DateTime({
+          ts: seconds * 1000,
+          zone: normalizeZone(options.zone, Settings.defaultZone),
+          loc: Locale.fromObject(options),
+        })
+      );
     }
   }
 
@@ -1765,8 +1889,8 @@ export default class DateTime {
       return false;
     } else {
       return (
-        this.offset > this.set({ month: 1, day: 1 }).offset ||
-        this.offset > this.set({ month: 5 }).offset
+        this.offset > setNoThrow(this, { month: 1, day: 1 }).offset ||
+        this.offset > setNoThrow(this, { month: 5 }).offset
       );
     }
   }
@@ -1912,22 +2036,9 @@ export default class DateTime {
    * @param {boolean} [opts.keepLocalTime=false] - If true, adjust the underlying time so that the local time stays the same, but in the target zone. You should rarely need this.
    * @return {DateTime}
    */
-  setZone(zone, { keepLocalTime = false, keepCalendarTime = false } = {}) {
-    zone = normalizeZone(zone, Settings.defaultZone);
-    if (zone.equals(this.zone)) {
-      return this;
-    } else if (!zone.isValid) {
-      return DateTime.invalid(unsupportedZone(zone));
-    } else {
-      let newTS = this.ts;
-      let wasHole = false;
-      if (keepLocalTime || keepCalendarTime) {
-        const offsetGuess = zone.offset(this.ts);
-        const asObj = this.toObject();
-        [newTS, , wasHole] = objToTS(asObj, offsetGuess, zone);
-      }
-      return clone(this, { ts: newTS, zone, wasHole });
-    }
+  setZone(zone, opts) {
+    if (!this.isValid) return this;
+    return returnOrInvalid(setZoneNoThrow(this, zone, opts));
   }
 
   /**
@@ -1974,51 +2085,7 @@ export default class DateTime {
    */
   set(values) {
     if (!this.isValid) return this;
-
-    const normalized = normalizeObject(values, normalizeUnitWithLocalWeeks);
-    const { minDaysInFirstWeek, startOfWeek } = usesLocalWeekValues(normalized, this.loc);
-
-    const settingWeekStuff =
-        !isUndefined(normalized.weekYear) ||
-        !isUndefined(normalized.weekNumber) ||
-        !isUndefined(normalized.weekday),
-      containsOrdinal = !isUndefined(normalized.ordinal),
-      containsGregorYear = !isUndefined(normalized.year),
-      containsGregorMD = !isUndefined(normalized.month) || !isUndefined(normalized.day),
-      containsGregor = containsGregorYear || containsGregorMD,
-      definiteWeekDef = normalized.weekYear || normalized.weekNumber;
-
-    if ((containsGregor || containsOrdinal) && definiteWeekDef) {
-      throw new ConflictingSpecificationError(
-        "Can't mix weekYear/weekNumber units with year/month/day or ordinals"
-      );
-    }
-
-    if (containsGregorMD && containsOrdinal) {
-      throw new ConflictingSpecificationError("Can't mix ordinal dates with month/day");
-    }
-
-    let mixed;
-    if (settingWeekStuff) {
-      mixed = weekToGregorian(
-        { ...gregorianToWeek(this.c, minDaysInFirstWeek, startOfWeek), ...normalized },
-        minDaysInFirstWeek,
-        startOfWeek
-      );
-    } else if (!isUndefined(normalized.ordinal)) {
-      mixed = ordinalToGregorian({ ...gregorianToOrdinal(this.c), ...normalized });
-    } else {
-      mixed = { ...this.toObject(), ...normalized };
-
-      // if we didn't set the day but we ended up on an overflow date,
-      // use the last day of the right month
-      if (isUndefined(normalized.day)) {
-        mixed.day = Math.min(daysInMonth(mixed.year, mixed.month), mixed.day);
-      }
-    }
-
-    const [ts, o, wasHole] = objToTS(mixed, this.o, this.zone);
-    return clone(this, { ts, o, wasHole });
+    return returnOrInvalid(setNoThrow(this, values));
   }
 
   /**
@@ -2036,8 +2103,7 @@ export default class DateTime {
    */
   plus(duration) {
     if (!this.isValid) return this;
-    const dur = Duration.fromDurationLike(duration);
-    return clone(this, adjustTime(this, dur));
+    return returnOrInvalid(plusNoThrow(this, duration));
   }
 
   /**
@@ -2049,7 +2115,7 @@ export default class DateTime {
   minus(duration) {
     if (!this.isValid) return this;
     const dur = Duration.fromDurationLike(duration).negate();
-    return clone(this, adjustTime(this, dur));
+    return returnOrInvalid(plusNoThrow(this, dur));
   }
 
   /**
@@ -2064,34 +2130,9 @@ export default class DateTime {
    * @example DateTime.local(2014, 3, 3, 5, 30).startOf('hour').toISOTime(); //=> '05:00:00.000-05:00'
    * @return {DateTime}
    */
-  startOf(unit, { useLocaleWeeks = false } = {}) {
+  startOf(unit, opts) {
     if (!this.isValid) return this;
-
-    const normalizedUnit = Duration.normalizeUnit(unit);
-    if (normalizedUnit === "milliseconds") {
-      return this;
-    }
-
-    if (
-      normalizedUnit === "hours" ||
-      normalizedUnit === "minutes" ||
-      normalizedUnit === "seconds"
-    ) {
-      const [ts, o] = findSubdayStart(this.ts, this.o, this.c, this.zone, normalizedUnit);
-      return cloneOrInvalid(this, { ts, o, wasHole: false });
-    }
-
-    const localTS = calendarUnitStartLocalTS(this, normalizedUnit, useLocaleWeeks, false);
-    if (this.zone.isUniversal) {
-      return cloneOrInvalid(this, { ts: localTS - this.o * 60000, o: this.o, wasHole: false });
-    }
-
-    let oBefore = this.zone.offset(localTS - DAY_MS);
-    if (Number.isNaN(oBefore)) {
-      oBefore = this.o;
-    }
-    const [ts, o, wasHole] = resolveCalendarBoundary(localTS, oBefore, this.zone);
-    return cloneOrInvalid(this, { ts, o, wasHole });
+    return returnOrInvalid(startOfNoThrow(this, unit, opts));
   }
 
   /**
@@ -2553,7 +2594,7 @@ export default class DateTime {
       otherIsLater = otherDateTime.valueOf() > this.valueOf(),
       earlier = otherIsLater ? this : otherDateTime,
       later = otherIsLater ? otherDateTime : this,
-      diffed = diff(earlier, later, units, durOpts);
+      diffed = diff(earlier, later, units, durOpts, diffHelpers);
 
     return otherIsLater ? diffed.negate() : diffed;
   }

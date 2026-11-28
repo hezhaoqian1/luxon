@@ -67,13 +67,21 @@ function estimateHighWaterSpan(earlier, cursor, later, results, lowestOrder) {
   return highWaterTs - cursor.ts;
 }
 
-function dayDiff(earlier, later) {
-  const utcDayStart = (dt) => dt.toUTC(0, { keepLocalTime: true }).startOf("day").valueOf(),
-    ms = utcDayStart(later) - utcDayStart(earlier);
-  return Math.floor(Duration.fromMillis(ms).as("days"));
+const defaultHelpers = {
+  plus: (dt, dur) => dt.plus(dur),
+  setZone: (dt, zone, opts) => dt.setZone(zone, opts),
+};
+
+function dayDiff(earlier, later, setZone) {
+  const utcDayStart = (dt) => {
+    const utc = setZone(dt, "utc", { keepLocalTime: true });
+    return utc.isValid ? utc.startOf("day").valueOf() : NaN;
+  };
+  const ms = utcDayStart(later) - utcDayStart(earlier);
+  return Number.isNaN(ms) ? NaN : Math.floor(Duration.fromMillis(ms).as("days"));
 }
 
-function highOrderDiffs(cursor, later, units) {
+function highOrderDiffs(cursor, later, units, { plus, setZone }) {
   const differs = [
     ["years", (a, b) => b.year - a.year],
     ["quarters", (a, b) => b.quarter - a.quarter + (b.year - a.year) * 4],
@@ -81,11 +89,11 @@ function highOrderDiffs(cursor, later, units) {
     [
       "weeks",
       (a, b) => {
-        const days = dayDiff(a, b);
+        const days = dayDiff(a, b, setZone);
         return (days - (days % 7)) / 7;
       },
     ],
-    ["days", dayDiff],
+    ["days", (a, b) => dayDiff(a, b, setZone)],
   ];
 
   const results = {};
@@ -106,31 +114,31 @@ function highOrderDiffs(cursor, later, units) {
       lowestOrder = unit;
 
       if (!laterInZone) {
-        const projected = earlier.zone.equals(later.zone) ? later : later.setZone(earlier.zone);
+        const projected = earlier.zone.equals(later.zone) ? later : setZone(later, earlier.zone);
         laterInZone = projected.isValid ? projected : later;
       }
 
       const est = differ(cursor, laterInZone);
       results[unit] = Number.isFinite(est) && est > 0 ? est : 0;
-      let probe = earlier.plus(results);
+      let probe = plus(earlier, results);
 
       if (!probe.isValid || probe > later) {
         // we overshot the end point (or exceeded MAX_DATE), backtrack until cursor <= later
         while (results[unit] > 0 && (!probe.isValid || probe > later)) {
           highWater = probe;
           results[unit]--;
-          probe = earlier.plus(results);
+          probe = plus(earlier, results);
         }
         cursor = probe;
       } else {
         cursor = probe;
         if (+probe < +later) {
-          let nextProbe = earlier.plus({ ...results, [unit]: results[unit] + 1 });
+          let nextProbe = plus(earlier, { ...results, [unit]: results[unit] + 1 });
           let steps = 0;
           while (steps < 8 && nextProbe.isValid && nextProbe <= later) {
             results[unit]++;
             cursor = nextProbe;
-            nextProbe = earlier.plus({ ...results, [unit]: results[unit] + 1 });
+            nextProbe = plus(earlier, { ...results, [unit]: results[unit] + 1 });
             steps++;
           }
           highWater = nextProbe;
@@ -144,8 +152,8 @@ function highOrderDiffs(cursor, later, units) {
   return [cursor, results, highWater, lowestOrder];
 }
 
-export default function (earlier, later, units, opts) {
-  let [cursor, results, highWater, lowestOrder] = highOrderDiffs(earlier, later, units);
+export default function (earlier, later, units, opts, helpers = defaultHelpers) {
+  let [cursor, results, highWater, lowestOrder] = highOrderDiffs(earlier, later, units, helpers);
 
   const remainingMillis = later - cursor;
 
@@ -156,7 +164,7 @@ export default function (earlier, later, units, opts) {
   if (lowerOrderUnits.length === 0 && lowestOrder) {
     if (remainingMillis !== 0) {
       if (!highWater || !highWater.isValid || highWater <= later) {
-        highWater = earlier.plus({
+        highWater = helpers.plus(earlier, {
           ...results,
           [lowestOrder]: (results[lowestOrder] || 0) + 1,
         });

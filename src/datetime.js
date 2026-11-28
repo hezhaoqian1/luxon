@@ -1280,7 +1280,7 @@ export default class DateTime {
     const normalized = normalizeObject(obj, normalizeUnitWithLocalWeeks);
     const { minDaysInFirstWeek, startOfWeek } = usesLocalWeekValues(normalized, loc);
 
-    const tsNow = opts.overrideNow ?? Settings.now(),
+    const tsNow = opts.overrideNow != null ? opts.overrideNow : Settings.now(),
       offsetNow = zoneToUse.offset(tsNow),
       offsetProvis = !isUndefined(opts.specificOffset) ? opts.specificOffset : offsetNow,
       containsOrdinal = !isUndefined(normalized.ordinal),
@@ -1310,7 +1310,7 @@ export default class DateTime {
     // configure ourselves to deal with gregorian dates or week stuff
     let units,
       defaultValues,
-      objNow = tsToObj(tsNow, offsetNow);
+      objNow = opts.overrideNowObj || tsToObj(tsNow, offsetNow);
     if (useWeekData) {
       units = orderedWeekUnits;
       defaultValues = defaultWeekUnitValues;

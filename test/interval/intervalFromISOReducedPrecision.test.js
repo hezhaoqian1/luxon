@@ -1,0 +1,357 @@
+/* global test expect describe */
+
+import { DateTime, Interval, Settings } from "../../src/luxon";
+
+const NOW_SAMPLES = {
+  winter: Date.UTC(2026, 0, 15, 12, 0, 0),
+  summer: Date.UTC(2026, 6, 15, 12, 0, 0),
+};
+
+function withFrozenSettings(ts, fn) {
+  const saved = {
+    now: Settings.now,
+    defaultZone: Settings.defaultZone,
+    defaultLocale: Settings.defaultLocale,
+    defaultNumberingSystem: Settings.defaultNumberingSystem,
+    defaultOutputCalendar: Settings.defaultOutputCalendar,
+    defaultWeekSettings: Settings.defaultWeekSettings,
+    throwOnInvalid: Settings.throwOnInvalid,
+    twoDigitCutoffYear: Settings.twoDigitCutoffYear,
+  };
+  try {
+    Settings.now = () => ts;
+    Settings.defaultZone = "America/New_York";
+    Settings.defaultLocale = "en-US";
+    Settings.defaultNumberingSystem = null;
+    Settings.defaultOutputCalendar = null;
+    Settings.defaultWeekSettings = null;
+    Settings.throwOnInvalid = false;
+    Settings.twoDigitCutoffYear = 60;
+    Settings.resetCaches();
+    fn();
+  } finally {
+    Settings.now = saved.now;
+    Settings.defaultZone = saved.defaultZone;
+    Settings.defaultLocale = saved.defaultLocale;
+    Settings.defaultNumberingSystem = saved.defaultNumberingSystem;
+    Settings.defaultOutputCalendar = saved.defaultOutputCalendar;
+    Settings.defaultWeekSettings = saved.defaultWeekSettings;
+    Settings.throwOnInvalid = saved.throwOnInvalid;
+    Settings.twoDigitCutoffYear = saved.twoDigitCutoffYear;
+    Settings.resetCaches();
+  }
+}
+
+describe("Interval.fromISO reduced-precision end inheritance across DST and offset boundaries", () => {
+  for (const [season, nowTs] of Object.entries(NOW_SAMPLES)) {
+    describe(`with frozen ${season} Settings.now()`, () => {
+      test("inherits start's calendar date across midnight and multi-hour DST fall-back folds", () => {
+        withFrozenSettings(nowTs, () => {
+          // America/Havana midnight fall-back: 2024-11-03 01:00-04:00 -> 00:00-05:00
+          const havana = Interval.fromISO(
+            "2024-11-03T00:30:00-04:00[America/Havana]/00:45:00-05:00",
+            { setZone: true }
+          );
+          expect(havana.isValid).toBe(true);
+          expect(havana.start.toISO({ extendedZone: true })).toBe(
+            "2024-11-03T00:30:00.000-04:00[America/Havana]"
+          );
+          expect(havana.end.toISO()).toBe("2024-11-03T00:45:00.000-05:00");
+          expect(havana.length("minutes")).toBe(75);
+
+          // Same with leading T and with setZone: false (projected into UTC)
+          const havanaT = Interval.fromISO(
+            "2024-11-03T00:30:00-04:00[America/Havana]/T00:45:00-05:00",
+            { setZone: true }
+          );
+          expect(havanaT.isValid).toBe(true);
+          expect(havanaT.end.toISO()).toBe("2024-11-03T00:45:00.000-05:00");
+
+          const havanaUtc = Interval.fromISO(
+            "2024-11-03T00:30:00-04:00[America/Havana]/00:45:00-05:00",
+            { zone: "UTC" }
+          );
+          expect(havanaUtc.isValid).toBe(true);
+          expect(havanaUtc.start.toISO()).toBe("2024-11-03T04:30:00.000Z");
+          expect(havanaUtc.end.toISO()).toBe("2024-11-03T05:45:00.000Z");
+
+          // Antarctica/Casey 3-hour fall-back: 2019-03-17 03:00+11:00 -> 00:00+08:00
+          const casey = Interval.fromISO(
+            "2019-03-17T02:30:00+11:00[Antarctica/Casey]/00:30:00+08:00",
+            { setZone: true }
+          );
+          expect(casey.isValid).toBe(true);
+          expect(casey.start.toISO({ extendedZone: true })).toBe(
+            "2019-03-17T02:30:00.000+11:00[Antarctica/Casey]"
+          );
+          expect(casey.end.toISO()).toBe("2019-03-17T00:30:00.000+08:00");
+          expect(casey.length("minutes")).toBe(60);
+
+          // America/Moncton 00:01 AM fall-back: 2006-10-29 00:01-03:00 -> 2006-10-28 23:01-04:00
+          const moncton = Interval.fromISO(
+            "2006-10-29T00:00:30-03:00[America/Moncton]/00:05:00-04:00",
+            { setZone: true }
+          );
+          expect(moncton.isValid).toBe(true);
+          expect(moncton.end.toISO()).toBe("2006-10-29T00:05:00.000-04:00");
+          expect(moncton.length("seconds")).toBe(3870);
+
+          // America/St_Johns 00:01 AM month-boundary fall-back (-02:30 -> -03:30)
+          const stJohns = Interval.fromISO(
+            "2009-11-01T00:00:30-02:30[America/St_Johns]/00:10:00-03:30",
+            { setZone: true }
+          );
+          expect(stJohns.isValid).toBe(true);
+          expect(stJohns.end.toISO()).toBe("2009-11-01T00:10:00.000-03:30");
+          expect(stJohns.length("seconds")).toBe(4170);
+
+          // Offset-only (no IANA bracket) fall-back & epoch-0 boundary
+          const offsetOnly = Interval.fromISO("2024-11-03T00:30:00-04:00/00:45:00-05:00", {
+            setZone: true,
+          });
+          expect(offsetOnly.isValid).toBe(true);
+          expect(offsetOnly.end.toISO()).toBe("2024-11-03T00:45:00.000-05:00");
+
+          const epoch0 = Interval.fromISO("1970-01-01T00:00:00Z/01:00:00-05:00", {
+            setZone: true,
+          });
+          expect(epoch0.isValid).toBe(true);
+          expect(epoch0.start.toMillis()).toBe(0);
+          expect(epoch0.end.toISO()).toBe("1970-01-01T01:00:00.000-05:00");
+          expect(epoch0.length("hours")).toBe(6);
+        });
+      });
+
+      test("preserves same-zone DST fold disambiguation when end omits offset", () => {
+        withFrozenSettings(nowTs, () => {
+          const havanaFirstFold = Interval.fromISO(
+            "2024-11-03T00:30:00-04:00[America/Havana]/00:45:00",
+            { setZone: true }
+          );
+          expect(havanaFirstFold.isValid).toBe(true);
+          expect(havanaFirstFold.end.toISO({ extendedZone: true })).toBe(
+            "2024-11-03T00:45:00.000-04:00[America/Havana]"
+          );
+          expect(havanaFirstFold.length("minutes")).toBe(15);
+
+          const havanaSecondFold = Interval.fromISO(
+            "2024-11-03T00:30:00-05:00[America/Havana]/00:45:00",
+            { setZone: true }
+          );
+          expect(havanaSecondFold.isValid).toBe(true);
+          expect(havanaSecondFold.end.toISO({ extendedZone: true })).toBe(
+            "2024-11-03T00:45:00.000-05:00[America/Havana]"
+          );
+          expect(havanaSecondFold.length("minutes")).toBe(15);
+
+          const nySecondFold = Interval.fromISO(
+            "2024-11-03T01:15:00-05:00[America/New_York]/01:45:00",
+            { setZone: true }
+          );
+          expect(nySecondFold.isValid).toBe(true);
+          expect(nySecondFold.end.toISO({ extendedZone: true })).toBe(
+            "2024-11-03T01:45:00.000-05:00[America/New_York]"
+          );
+          expect(nySecondFold.length("minutes")).toBe(30);
+        });
+      });
+
+      test("does not silently jump +24h, +1 month, or +1 year on late-night / month-end / year-end ends", () => {
+        withFrozenSettings(nowTs, () => {
+          // 2018-11-03T23:45:00-02:00 (01:45Z) is 45m before 2018-11-03T23:30:00-03:00 (02:30Z)
+          const lateNight = Interval.fromISO("2018-11-03T23:30:00-03:00/23:45:00-02:00", {
+            setZone: true,
+          });
+          expect(lateNight.isValid).toBe(false);
+          expect(lateNight.invalidReason).toBe("end before start");
+          expect(lateNight.invalidExplanation).toContain("end=2018-11-03T23:45:00.000-02:00");
+
+          // Valid cross-midnight spring-forward in America/Sao_Paulo uses explicit day 04
+          const saoPauloValid = Interval.fromISO("2018-11-03T23:30:00-03:00/04T01:15:00-02:00", {
+            setZone: true,
+          });
+          expect(saoPauloValid.isValid).toBe(true);
+          expect(saoPauloValid.end.toISO()).toBe("2018-11-04T01:15:00.000-02:00");
+          expect(saoPauloValid.length("minutes")).toBe(45);
+
+          // Month-end partial <DD>T<time>: must resolve to 2024-06-30 (end before start), NOT 2024-07-30
+          const monthEnd = Interval.fromISO("2024-06-30T23:30:00-04:00/30T23:45:00+00:00", {
+            setZone: true,
+          });
+          expect(monthEnd.isValid).toBe(false);
+          expect(monthEnd.invalidReason).toBe("end before start");
+          expect(monthEnd.invalidExplanation).toContain("end=2024-06-30T23:45:00.000Z");
+
+          // Year-end partial <DD>T<time>: must resolve to 2024-12-31 (end before start), NOT 2025-01-31
+          const yearEnd = Interval.fromISO("2024-12-31T23:30:00-04:00/31T23:45:00+00:00", {
+            setZone: true,
+          });
+          expect(yearEnd.isValid).toBe(false);
+          expect(yearEnd.invalidReason).toBe("end before start");
+          expect(yearEnd.invalidExplanation).toContain("end=2024-12-31T23:45:00.000Z");
+
+          // Same with setZone: false (must still inherit start's expressed calendar date, not UTC)
+          const monthEndUtc = Interval.fromISO("2024-06-30T23:30:00-04:00/30T23:45:00+00:00", {
+            zone: "UTC",
+          });
+          expect(monthEndUtc.isValid).toBe(false);
+          expect(monthEndUtc.invalidReason).toBe("end before start");
+
+          // Under throwOnInvalid, backwards reduced-precision end throws InvalidIntervalError
+          Settings.throwOnInvalid = true;
+          expect(() =>
+            Interval.fromISO("2018-11-03T23:30:00-03:00/23:45:00-02:00", { setZone: true })
+          ).toThrow(/Invalid Interval: end before start/);
+        });
+      });
+
+      test("prevents silent -1 month / -1 year shrinkage and false invalidity on month/year/leap starts", () => {
+        withFrozenSettings(nowTs, () => {
+          // Month start: 2024-07-01T00:30+04:00 is 2024-06-30T20:30Z
+          const monthStartDay2 = Interval.fromISO("2024-07-01T00:30:00+04:00/02T10:00:00+00:00", {
+            setZone: true,
+          });
+          expect(monthStartDay2.isValid).toBe(true);
+          expect(monthStartDay2.end.toISO()).toBe("2024-07-02T10:00:00.000Z");
+
+          // Previously silently shrunk by 30 days to 2024-06-30T23:00:00Z!
+          const monthStartDay30 = Interval.fromISO("2024-07-01T01:00:00+04:00/30T23:00:00+00:00", {
+            setZone: true,
+          });
+          expect(monthStartDay30.isValid).toBe(true);
+          expect(monthStartDay30.end.toISO()).toBe("2024-07-30T23:00:00.000Z");
+          expect(monthStartDay30.length("hours")).toBe(29 * 24 + 26);
+
+          // Previously rejected as unparsable (June 31 out of range)!
+          const monthStartDay31 = Interval.fromISO("2024-07-01T00:30:00+04:00/31T10:00:00+00:00", {
+            setZone: true,
+          });
+          expect(monthStartDay31.isValid).toBe(true);
+          expect(monthStartDay31.end.toISO()).toBe("2024-07-31T10:00:00.000Z");
+
+          // Year start: 2025-01-01T01:00+04:00 is 2024-12-31T21:00Z
+          // Previously silently shrunk by 1 year to 2024-12-31T23:00:00Z!
+          const yearStartDec31 = Interval.fromISO(
+            "2025-01-01T01:00:00+04:00/12-31T23:00:00+00:00",
+            { setZone: true }
+          );
+          expect(yearStartDec31.isValid).toBe(true);
+          expect(yearStartDec31.end.toISO()).toBe("2025-12-31T23:00:00.000Z");
+
+          // Leap year start: 2024-01-01T00:30+04:00 is 2023-12-31T20:30Z (2023 is non-leap!)
+          const leapFeb29 = Interval.fromISO("2024-01-01T00:30:00+04:00/02-29T10:00:00+00:00", {
+            setZone: true,
+          });
+          expect(leapFeb29.isValid).toBe(true);
+          expect(leapFeb29.end.toISO()).toBe("2024-02-29T10:00:00.000Z");
+        });
+      });
+
+      test("inherits start's week-date and ordinal-date calendar across cross-offset year boundaries", () => {
+        withFrozenSettings(nowTs, () => {
+          // 2024-12-30 in +04:00 is 2025-W01-1; in UTC it is 2024-12-29 (2024-W52-7)
+          const weekDay = Interval.fromISO("2024-12-30T00:30:00+04:00/3T10:00:00Z", {
+            setZone: true,
+          });
+          expect(weekDay.isValid).toBe(true);
+          expect(weekDay.end.toISO()).toBe("2025-01-01T10:00:00.000Z");
+
+          const weekNumAndDay = Interval.fromISO("2024-12-30T00:30:00+04:00/W01-3T10:00:00Z", {
+            setZone: true,
+          });
+          expect(weekNumAndDay.isValid).toBe(true);
+          expect(weekNumAndDay.end.toISO()).toBe("2025-01-01T10:00:00.000Z");
+
+          // 2024-12-29T23:30-04:00 is 2024-W52-7 locally, 2025-W01-1 in UTC
+          // Must inherit weekYear=2024 (end before start), NOT jump +1 year to 2025-W52-7
+          const weekEndBackwards = Interval.fromISO("2024-12-29T23:30:00-04:00/W52-7T23:45:00Z", {
+            setZone: true,
+          });
+          expect(weekEndBackwards.isValid).toBe(false);
+          expect(weekEndBackwards.invalidReason).toBe("end before start");
+          expect(weekEndBackwards.invalidExplanation).toContain("end=2024-12-29T23:45:00.000Z");
+
+          // Ordinal date across year start: 2024-01-01T00:30+04:00 is 2023-12-31T20:30Z
+          const ordinal = Interval.fromISO("2024-01-01T00:30:00+04:00/002T10:00:00Z", {
+            setZone: true,
+          });
+          expect(ordinal.isValid).toBe(true);
+          expect(ordinal.end.toISO()).toBe("2024-01-02T10:00:00.000Z");
+        });
+      });
+
+      test("handles cross-IANA zone ends and RFC 9557 Z[IANA] intervals accurately", () => {
+        withFrozenSettings(nowTs, () => {
+          // Cross-IANA month boundary
+          const tokyoToNy = Interval.fromISO(
+            "2024-07-01T00:30:00+09:00[Asia/Tokyo]/02T01:00:00[America/New_York]",
+            { setZone: true }
+          );
+          expect(tokyoToNy.isValid).toBe(true);
+          expect(tokyoToNy.end.toISO({ extendedZone: true })).toBe(
+            "2024-07-02T01:00:00.000-04:00[America/New_York]"
+          );
+
+          // Local start + Z[IANA] reduced-precision end
+          const tokyoToUtcTokyo = Interval.fromISO(
+            "2024-07-01T00:30:00+09:00[Asia/Tokyo]/01:00:00Z[Asia/Tokyo]",
+            { setZone: true }
+          );
+          expect(tokyoToUtcTokyo.isValid).toBe(true);
+          expect(tokyoToUtcTokyo.end.toISO({ extendedZone: true })).toBe(
+            "2024-07-01T10:00:00.000+09:00[Asia/Tokyo]"
+          );
+
+          // RFC 9557 Z[IANA] start + Z[IANA] reduced-precision end preserves written UTC date
+          const utcTokyoPair = Interval.fromISO(
+            "2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00Z[Asia/Tokyo]",
+            { setZone: true }
+          );
+          expect(utcTokyoPair.isValid).toBe(true);
+          expect(utcTokyoPair.start.toISO({ extendedZone: true })).toBe(
+            "2025-01-01T07:30:00.000+09:00[Asia/Tokyo]"
+          );
+          expect(utcTokyoPair.end.toISO({ extendedZone: true })).toBe(
+            "2025-01-01T08:30:00.000+09:00[Asia/Tokyo]"
+          );
+          expect(utcTokyoPair.length("hours")).toBe(1);
+
+          const utcNyPair = Interval.fromISO(
+            "2024-11-03T02:30:00Z[America/New_York]/03:30:00Z[America/New_York]",
+            { setZone: true }
+          );
+          expect(utcNyPair.isValid).toBe(true);
+          expect(utcNyPair.start.toISO({ extendedZone: true })).toBe(
+            "2024-11-02T22:30:00.000-04:00[America/New_York]"
+          );
+          expect(utcNyPair.end.toISO({ extendedZone: true })).toBe(
+            "2024-11-02T23:30:00.000-04:00[America/New_York]"
+          );
+          expect(utcNyPair.length("hours")).toBe(1);
+
+          // RFC 9557 Z[IANA] start + zoneless local time end uses start's projected local date
+          const utcTokyoLocalEnd = Interval.fromISO("2024-12-31T22:30:00Z[Asia/Tokyo]/08:30:00", {
+            setZone: true,
+          });
+          expect(utcTokyoLocalEnd.isValid).toBe(true);
+          expect(utcTokyoLocalEnd.end.toISO({ extendedZone: true })).toBe(
+            "2025-01-01T08:30:00.000+09:00[Asia/Tokyo]"
+          );
+          expect(utcTokyoLocalEnd.length("hours")).toBe(1);
+
+          // Duration-first form continues to parse unaffected
+          const durFirst = Interval.fromISO("PT1H/2024-11-03T00:45:00-05:00", { setZone: true });
+          expect(durFirst.isValid).toBe(true);
+          expect(durFirst.start.toISO()).toBe("2024-11-02T23:45:00.000-05:00");
+          expect(durFirst.end.toISO()).toBe("2024-11-03T00:45:00.000-05:00");
+
+          // Verify DateTime.fromObject remains unaffected by internal overrideNowObj
+          const dt = DateTime.fromObject({ hour: 10 }, { zone: "UTC" });
+          expect(dt.toISO()).toBe(
+            season === "winter" ? "2026-01-15T10:00:00.000Z" : "2026-07-15T10:00:00.000Z"
+          );
+        });
+      });
+    });
+  }
+});

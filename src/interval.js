@@ -5,7 +5,7 @@ import { InvalidArgumentError, InvalidIntervalError } from "./errors.js";
 import Invalid from "./impl/invalid.js";
 import Formatter from "./impl/formatter.js";
 import * as Formats from "./impl/formats.js";
-import { parseISOIntervalEnd } from "./impl/regexParser.js";
+import { parseISODate, parseISOIntervalEnd } from "./impl/regexParser.js";
 import { floorMod } from "./impl/util.js";
 import {
   MINUTE_MS,
@@ -198,11 +198,23 @@ export default class Interval {
     const { zone, setZone, ...restOpts } = opts || {};
     const [s, e] = splitISOInterval(text);
     if (s && e) {
-      let start, startIsValid;
+      let start,
+        startIsValid,
+        startIsUTC = false;
       try {
         // we need to know the zone that was used in the string, so that we can
         // default to it when parsing end, therefor use setZone: true
-        start = DateTime.fromISO(s, { ...restOpts, zone, setZone: true });
+        const [startVals, startParsedZone, startSpecificOffset, isStartUTC] = parseISODate(s);
+        startIsUTC = Boolean(isStartUTC);
+        start = parseDataToDateTime(
+          startVals,
+          startParsedZone,
+          { ...restOpts, zone, setZone: true },
+          "ISO 8601",
+          s,
+          startSpecificOffset,
+          isStartUTC
+        );
         startIsValid = start.isValid;
       } catch (e) {
         startIsValid = false;
@@ -211,9 +223,15 @@ export default class Interval {
       let end, endIsValid;
       try {
         const [vals, parsedZone, specificOffset, isUTC] = parseISOIntervalEnd(e);
+        const overrideNowObj = startIsValid
+          ? startIsUTC && isUTC && start.offset !== 0
+            ? start.toUTC().c
+            : start.c
+          : null;
         const endParseOpts = {
           ...restOpts,
           overrideNow: startIsValid ? start.valueOf() : null,
+          overrideNowObj,
           zone: startIsValid ? start.zone : zone,
           setZone: true,
         };

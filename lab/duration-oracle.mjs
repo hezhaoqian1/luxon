@@ -128,20 +128,6 @@ export const DOCUMENTED_DURATION_SEMANTICS = Object.freeze({
  */
 export const TRACKED_DURATION_BUGS = Object.freeze({
   // --- Duration-Batch-C: Invalid propagation, DateTime forwarding, API guards ---
-  duration_plus_invalid_rhs_throws: {
-    severity: "P0",
-    plannedBatch: "Duration-Batch-C",
-    method: "Duration#plus",
-    summary:
-      "valid.plus(Duration.invalid(...)) throws TypeError on undefined dur.values instead of returning Invalid Duration.",
-  },
-  duration_minus_invalid_rhs_throws: {
-    severity: "P0",
-    plannedBatch: "Duration-Batch-C",
-    method: "Duration#minus",
-    summary:
-      "valid.minus(Duration.invalid(...)) throws TypeError on undefined dur.values instead of returning Invalid Duration.",
-  },
   datetime_plus_invalid_duration_throws: {
     severity: "P1",
     plannedBatch: "Duration-Batch-C",

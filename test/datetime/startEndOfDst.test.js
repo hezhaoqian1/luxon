@@ -1,22 +1,43 @@
 /* global test expect describe */
 
-import { DateTime, Settings } from "../../src/luxon";
-import { InvalidUnitError } from "../../src/errors";
+import { DateTime, Interval, Settings } from "../../src/luxon";
+import { InvalidDateTimeError, InvalidUnitError } from "../../src/errors";
 
 const NOW_SAMPLES = {
   winter: Date.UTC(2026, 0, 15, 12, 0, 0),
   summer: Date.UTC(2026, 6, 15, 12, 0, 0),
 };
 
+const SUBDAY_UNIT_MS = {
+  hour: 3_600_000,
+  hours: 3_600_000,
+  minute: 60_000,
+  minutes: 60_000,
+  second: 1_000,
+  seconds: 1_000,
+};
+
 function withFrozenNow(ts, fn) {
   const oldNow = Settings.now;
+  const oldThrow = Settings.throwOnInvalid;
   try {
     Settings.now = () => ts;
     Settings.resetCaches();
     fn();
   } finally {
     Settings.now = oldNow;
+    Settings.throwOnInvalid = oldThrow;
     Settings.resetCaches();
+  }
+}
+
+function withThrowOnInvalid(val, fn) {
+  const oldThrow = Settings.throwOnInvalid;
+  try {
+    Settings.throwOnInvalid = val;
+    fn();
+  } finally {
+    Settings.throwOnInvalid = oldThrow;
   }
 }
 
@@ -33,6 +54,13 @@ function expectConsistentBounds(dt, unit, opts) {
   expect(e.offset).toBe(e.zone.offset(e.toMillis()));
   expect(Object.is(s.offset, -0)).toBe(false);
   expect(Object.is(e.offset, -0)).toBe(false);
+
+  const subdayMs = SUBDAY_UNIT_MS[String(unit).toLowerCase()];
+  if (subdayMs !== undefined) {
+    expect(s.offset).toBe(dt.offset);
+    expect(e.offset).toBe(dt.offset);
+    expect(e.toMillis() - s.toMillis()).toBeLessThan(subdayMs);
+  }
 
   expect(s.startOf(unit, opts).toMillis()).toBe(s.toMillis());
   expect(e.endOf(unit, opts).toMillis()).toBe(e.toMillis());
@@ -172,20 +200,45 @@ describe("DateTime#startOf and #endOf across DST and timezone transitions", () =
           // Australia/Lord_Howe 30-min fall-back fold: 01:59:59.999+11:00 -> 01:30:00+10:30
           const lhFoldEarly = DateTime.fromISO("2023-04-02T01:15:00+11:00[Australia/Lord_Howe]", {
             setZone: true,
+            locale: "en-US",
           });
+          const lhFoldEarlyOverlap = DateTime.fromISO(
+            "2023-04-02T01:45:00+11:00[Australia/Lord_Howe]",
+            { setZone: true, locale: "en-US" }
+          );
           const lhFoldLate = DateTime.fromISO("2023-04-02T01:45:00+10:30[Australia/Lord_Howe]", {
             setZone: true,
+            locale: "en-US",
           });
-          for (const dt of [lhFoldEarly, lhFoldLate]) {
-            const { start, end } = expectConsistentBounds(dt, "hour");
-            expect(start.toISO({ extendedZone: true })).toBe(
+          for (const dt of [lhFoldEarly, lhFoldEarlyOverlap]) {
+            const early = expectConsistentBounds(dt, "hour");
+            expect(early.start.toISO({ extendedZone: true })).toBe(
               "2023-04-02T01:00:00.000+11:00[Australia/Lord_Howe]"
             );
-            expect(end.toISO({ extendedZone: true })).toBe(
-              "2023-04-02T01:59:59.999+10:30[Australia/Lord_Howe]"
+            expect(early.end.toISO({ extendedZone: true })).toBe(
+              "2023-04-02T01:59:59.999+11:00[Australia/Lord_Howe]"
             );
+            expect(early.end.toMillis() - early.start.toMillis()).toBe(60 * 60_000 - 1);
             expect(dt.hasSame(dt, "hour")).toBe(true);
           }
+          const lhEarlyBounds = expectConsistentBounds(lhFoldEarly, "hour");
+          const lhLateBounds = expectConsistentBounds(lhFoldLate, "hour");
+          expect(lhLateBounds.start.toISO({ extendedZone: true })).toBe(
+            "2023-04-02T01:30:00.000+10:30[Australia/Lord_Howe]"
+          );
+          expect(lhLateBounds.end.toISO({ extendedZone: true })).toBe(
+            "2023-04-02T01:59:59.999+10:30[Australia/Lord_Howe]"
+          );
+          expect(lhLateBounds.end.toMillis() - lhLateBounds.start.toMillis()).toBe(30 * 60_000 - 1);
+          expect(lhEarlyBounds.end.toMillis() + 1).toBe(lhLateBounds.start.toMillis());
+          expect(Interval.fromDateTimes(lhFoldEarly, lhFoldLate).count("hours")).toBe(2);
+          expect(Interval.fromDateTimes(lhEarlyBounds.start, lhLateBounds.end).count("hours")).toBe(
+            2
+          );
+          expect(lhFoldEarly.toRelativeCalendar({ base: lhFoldLate, unit: "hours" })).toBe(
+            "1 hour ago"
+          );
+          expect(lhFoldLate.hasSame(lhFoldLate, "hour")).toBe(true);
           expect(lhFoldEarly.hasSame(lhFoldLate, "hour")).toBe(false);
           expect(lhFoldEarly.hasSame(lhFoldLate, "day")).toBe(true);
 
@@ -214,20 +267,39 @@ describe("DateTime#startOf and #endOf across DST and timezone transitions", () =
           // America/New_York 1h fall-back fold: 01:59:59.999-04:00 -> 01:00:00-05:00
           const nyEarly = DateTime.fromISO("2020-11-01T01:15:00-04:00[America/New_York]", {
             setZone: true,
+            locale: "en-US",
           });
           const nyLate = DateTime.fromISO("2020-11-01T01:30:00-05:00[America/New_York]", {
             setZone: true,
+            locale: "en-US",
           });
-          for (const dt of [nyEarly, nyLate]) {
-            const { start, end } = expectConsistentBounds(dt, "hour");
-            expect(start.toISO({ extendedZone: true })).toBe(
-              "2020-11-01T01:00:00.000-04:00[America/New_York]"
-            );
-            expect(end.toISO({ extendedZone: true })).toBe(
-              "2020-11-01T01:59:59.999-05:00[America/New_York]"
-            );
-            expect(dt.hasSame(dt, "hour")).toBe(true);
-          }
+          const nyEarlyBounds = expectConsistentBounds(nyEarly, "hour");
+          expect(nyEarlyBounds.start.toISO({ extendedZone: true })).toBe(
+            "2020-11-01T01:00:00.000-04:00[America/New_York]"
+          );
+          expect(nyEarlyBounds.end.toISO({ extendedZone: true })).toBe(
+            "2020-11-01T01:59:59.999-04:00[America/New_York]"
+          );
+          expect(nyEarlyBounds.end.toMillis() - nyEarlyBounds.start.toMillis()).toBe(
+            60 * 60_000 - 1
+          );
+          const nyLateBounds = expectConsistentBounds(nyLate, "hour");
+          expect(nyLateBounds.start.toISO({ extendedZone: true })).toBe(
+            "2020-11-01T01:00:00.000-05:00[America/New_York]"
+          );
+          expect(nyLateBounds.end.toISO({ extendedZone: true })).toBe(
+            "2020-11-01T01:59:59.999-05:00[America/New_York]"
+          );
+          expect(nyLateBounds.end.toMillis() - nyLateBounds.start.toMillis()).toBe(60 * 60_000 - 1);
+          expect(nyEarlyBounds.end.toMillis() + 1).toBe(nyLateBounds.start.toMillis());
+          expect(Interval.fromDateTimes(nyEarly, nyLate).count("hours")).toBe(2);
+          expect(Interval.fromDateTimes(nyEarlyBounds.start, nyLateBounds.end).count("hours")).toBe(
+            2
+          );
+          expect(nyEarly.toRelativeCalendar({ base: nyLate, unit: "hours" })).toBe("1 hour ago");
+          expect(nyLate.toRelativeCalendar({ base: nyEarly, unit: "hours" })).toBe("in 1 hour");
+          expect(nyEarly.hasSame(nyEarly, "hour")).toBe(true);
+          expect(nyLate.hasSame(nyLate, "hour")).toBe(true);
           expect(nyEarly.hasSame(nyLate, "hour")).toBe(false);
           expect(nyEarly.hasSame(nyLate, "day")).toBe(true);
 
@@ -252,6 +324,108 @@ describe("DateTime#startOf and #endOf across DST and timezone transitions", () =
           expect(chathamAfterBounds.end.toISO({ extendedZone: true })).toBe(
             "2026-09-27T03:59:59.999+13:45[Pacific/Chatham]"
           );
+
+          // Pacific/Chatham non-hour-aligned fall-back: 03:44:59.999+13:45 -> 02:45:00+12:45
+          const chathamFallH2Early = DateTime.fromISO(
+            "2026-04-05T02:50:00+13:45[Pacific/Chatham]",
+            { setZone: true }
+          );
+          const chathamFallH3Early = DateTime.fromISO(
+            "2026-04-05T03:15:00+13:45[Pacific/Chatham]",
+            { setZone: true }
+          );
+          const chathamFallH2Late = DateTime.fromISO("2026-04-05T02:50:00+12:45[Pacific/Chatham]", {
+            setZone: true,
+          });
+          const chathamFallH3Late = DateTime.fromISO("2026-04-05T03:15:00+12:45[Pacific/Chatham]", {
+            setZone: true,
+          });
+          const chathamH2EarlyBounds = expectConsistentBounds(chathamFallH2Early, "hour");
+          expect(chathamH2EarlyBounds.start.toISO({ extendedZone: true })).toBe(
+            "2026-04-05T02:00:00.000+13:45[Pacific/Chatham]"
+          );
+          expect(chathamH2EarlyBounds.end.toISO({ extendedZone: true })).toBe(
+            "2026-04-05T02:59:59.999+13:45[Pacific/Chatham]"
+          );
+          const chathamH3EarlyBounds = expectConsistentBounds(chathamFallH3Early, "hour");
+          expect(chathamH3EarlyBounds.start.toISO({ extendedZone: true })).toBe(
+            "2026-04-05T03:00:00.000+13:45[Pacific/Chatham]"
+          );
+          expect(chathamH3EarlyBounds.end.toISO({ extendedZone: true })).toBe(
+            "2026-04-05T03:44:59.999+13:45[Pacific/Chatham]"
+          );
+          expect(chathamH3EarlyBounds.end.toMillis() - chathamH3EarlyBounds.start.toMillis()).toBe(
+            45 * 60_000 - 1
+          );
+          const chathamH2LateBounds = expectConsistentBounds(chathamFallH2Late, "hour");
+          expect(chathamH2LateBounds.start.toISO({ extendedZone: true })).toBe(
+            "2026-04-05T02:45:00.000+12:45[Pacific/Chatham]"
+          );
+          expect(chathamH2LateBounds.end.toISO({ extendedZone: true })).toBe(
+            "2026-04-05T02:59:59.999+12:45[Pacific/Chatham]"
+          );
+          expect(chathamH2LateBounds.end.toMillis() - chathamH2LateBounds.start.toMillis()).toBe(
+            15 * 60_000 - 1
+          );
+          const chathamH3LateBounds = expectConsistentBounds(chathamFallH3Late, "hour");
+          expect(chathamH3LateBounds.start.toISO({ extendedZone: true })).toBe(
+            "2026-04-05T03:00:00.000+12:45[Pacific/Chatham]"
+          );
+          expect(chathamH3LateBounds.end.toISO({ extendedZone: true })).toBe(
+            "2026-04-05T03:59:59.999+12:45[Pacific/Chatham]"
+          );
+          expect(chathamH2EarlyBounds.end.toMillis() + 1).toBe(
+            chathamH3EarlyBounds.start.toMillis()
+          );
+          expect(chathamH3EarlyBounds.end.toMillis() + 1).toBe(
+            chathamH2LateBounds.start.toMillis()
+          );
+          expect(chathamH2LateBounds.end.toMillis() + 1).toBe(chathamH3LateBounds.start.toMillis());
+
+          // America/Moncton 00:01 AM fall-back: 2006-10-29T00:00:59.999-03:00 -> 2006-10-28T23:01:00-04:00
+          const moncton00Early = DateTime.fromISO("2006-10-29T00:00:30-03:00[America/Moncton]", {
+            setZone: true,
+          });
+          const moncton23Late = DateTime.fromISO("2006-10-28T23:30:00-04:00[America/Moncton]", {
+            setZone: true,
+          });
+          const moncton00Late = DateTime.fromISO("2006-10-29T00:00:30-04:00[America/Moncton]", {
+            setZone: true,
+          });
+          const moncton00EarlyBounds = expectConsistentBounds(moncton00Early, "hour");
+          expect(moncton00EarlyBounds.start.toISO({ extendedZone: true })).toBe(
+            "2006-10-29T00:00:00.000-03:00[America/Moncton]"
+          );
+          expect(moncton00EarlyBounds.end.toISO({ extendedZone: true })).toBe(
+            "2006-10-29T00:00:59.999-03:00[America/Moncton]"
+          );
+          expect(moncton00EarlyBounds.end.toMillis() - moncton00EarlyBounds.start.toMillis()).toBe(
+            60_000 - 1
+          );
+          const moncton23LateBounds = expectConsistentBounds(moncton23Late, "hour");
+          expect(moncton23LateBounds.start.toISO({ extendedZone: true })).toBe(
+            "2006-10-28T23:01:00.000-04:00[America/Moncton]"
+          );
+          expect(moncton23LateBounds.end.toISO({ extendedZone: true })).toBe(
+            "2006-10-28T23:59:59.999-04:00[America/Moncton]"
+          );
+          expect(moncton23LateBounds.end.toMillis() - moncton23LateBounds.start.toMillis()).toBe(
+            59 * 60_000 - 1
+          );
+          const moncton00LateBounds = expectConsistentBounds(moncton00Late, "hour");
+          expect(moncton00LateBounds.start.toISO({ extendedZone: true })).toBe(
+            "2006-10-29T00:00:00.000-04:00[America/Moncton]"
+          );
+          expect(moncton00LateBounds.end.toISO({ extendedZone: true })).toBe(
+            "2006-10-29T00:59:59.999-04:00[America/Moncton]"
+          );
+          expect(moncton00LateBounds.end.toMillis() - moncton00LateBounds.start.toMillis()).toBe(
+            60 * 60_000 - 1
+          );
+          expect(moncton00EarlyBounds.end.toMillis() + 1).toBe(
+            moncton23LateBounds.start.toMillis()
+          );
+          expect(moncton23LateBounds.end.toMillis() + 1).toBe(moncton00LateBounds.start.toMillis());
 
           // America/Havana 1925 sub-minute spring-forward: 11:59:59.999-05:29:36 -> 12:29:36-05:00
           const havanaSubMin = DateTime.fromISO("1925-07-19T12:29:36-05:00[America/Havana]", {
@@ -395,6 +569,53 @@ describe("DateTime#startOf and #endOf across DST and timezone transitions", () =
           expect(() => q2.endOf("splork")).toThrow(InvalidUnitError);
           expect(() => q2.startOf("")).toThrow(InvalidUnitError);
           expect(() => q2.endOf("")).toThrow(InvalidUnitError);
+        });
+      });
+
+      test("startOf/endOf overflowing ±8.64e15 honors Settings.throwOnInvalid and forbids |ts| > 8.64e15 in FixedOffsetZone", () => {
+        withFrozenNow(nowTs, () => {
+          const maxUtc = DateTime.fromMillis(8.64e15, { zone: "UTC" });
+          const maxNy = DateTime.fromMillis(8.64e15, { zone: "America/New_York" });
+          const minUtc = DateTime.fromMillis(-8.64e15, { zone: "UTC" });
+          const minUtcPlus2 = DateTime.fromMillis(-8.64e15, { zone: "UTC+2" });
+          const maxUtcMinus2 = DateTime.fromMillis(8.64e15, { zone: "UTC-2" });
+          const minTokyo = DateTime.fromMillis(-8.64e15, { zone: "Asia/Tokyo" });
+
+          for (const dt of [maxUtc, maxNy, minUtc, minUtcPlus2, maxUtcMinus2, minTokyo]) {
+            expect(dt.isValid).toBe(true);
+          }
+
+          const overflowOps = [
+            () => maxUtc.endOf("day"),
+            () => maxUtc.endOf("hour"),
+            () => maxNy.endOf("hour"),
+            () => maxNy.endOf("day"),
+            () => minUtc.startOf("month"),
+            () => minUtc.startOf("week"),
+            () => minUtcPlus2.startOf("day"),
+            () => maxUtcMinus2.endOf("day"),
+            () => maxUtcMinus2.endOf("hour"),
+            () => minTokyo.startOf("day"),
+            () => minTokyo.startOf("hour"),
+          ];
+
+          withThrowOnInvalid(false, () => {
+            for (const op of overflowOps) {
+              const res = op();
+              expect(res.isValid).toBe(false);
+            }
+            // -8.64e15 is -271821-04-20T00:00:00.000Z (already exact start of day in UTC)
+            const minUtcDayStart = minUtc.startOf("day");
+            expect(minUtcDayStart.isValid).toBe(true);
+            expect(minUtcDayStart.toMillis()).toBe(-8.64e15);
+          });
+
+          withThrowOnInvalid(true, () => {
+            for (const op of overflowOps) {
+              expect(op).toThrow(InvalidDateTimeError);
+            }
+            expect(minUtc.startOf("day").toMillis()).toBe(-8.64e15);
+          });
         });
       });
     });

@@ -22,6 +22,11 @@ const ORACLE = "startEndOf";
 
 const CALENDAR_UNITS = ["day", "week", "month", "year"];
 const SUBDAY_UNITS = ["hour", "minute", "second"];
+const SUBDAY_UNIT_MS = {
+  hour: 3_600_000,
+  minute: 60_000,
+  second: 1_000,
+};
 
 function temporalCalendarBounds(zdt, unit) {
   const tz = zdt.timeZoneId;
@@ -239,6 +244,8 @@ function checkSubdayStartEnd(DateTime, collector, tz, epochMs, unit, label, tags
   const dt = DateTime.fromMillis(epochMs, { zone: tz });
   if (!compareDateTimeToTemporal(dt, zdt).ok) return;
 
+  const unitMs = SUBDAY_UNIT_MS[unit];
+
   // --- startOf(hour|minute|second) ---
   collector.recordCheck(ORACLE);
   const dtStart = dt.startOf(unit);
@@ -260,22 +267,36 @@ function checkSubdayStartEnd(DateTime, collector, tz, epochMs, unit, label, tags
   } else {
     const startZdt = instantToZdt(dtStart.toMillis(), tz);
     const prevZdt = instantToZdt(dtStart.toMillis() - 1, tz);
+    const cmpStart = compareDateTimeToTemporal(dtStart, startZdt);
     const escaped = !sameUnit(startZdt, zdt, unit);
     const afterDt = dtStart.toMillis() > dt.toMillis();
+    const crossedOffset = startZdt.offsetNanoseconds !== zdt.offsetNanoseconds;
+    const spanExceeded = dt.toMillis() - dtStart.toMillis() >= unitMs;
     const notTightSameOffset =
       sameUnit(prevZdt, startZdt, unit) && prevZdt.offsetNanoseconds === startZdt.offsetNanoseconds;
 
-    if (escaped || afterDt || notTightSameOffset) {
+    if (!cmpStart.ok || escaped || afterDt || crossedOffset || spanExceeded || notTightSameOffset) {
       const reasons = [];
+      if (!cmpStart.ok) reasons.push("temporal-self-mismatch");
       if (escaped) reasons.push(`escaped-${unit}`);
       if (afterDt) reasons.push("start-after-dt");
+      if (crossedOffset) reasons.push("crossed-offset");
+      if (spanExceeded) reasons.push("span-exceeded");
       if (notTightSameOffset) reasons.push("not-tight-start");
 
-      const category = escaped
+      const category = !cmpStart.ok
+        ? `startEndOf:startOf(${unit}):temporal-self-mismatch`
+        : escaped
         ? `startEndOf:startOf(${unit}):escaped-unit`
         : afterDt
         ? `startEndOf:startOf(${unit}):start-after-input`
+        : crossedOffset
+        ? `startEndOf:startOf(${unit}):crossed-offset`
+        : spanExceeded
+        ? `startEndOf:startOf(${unit}):span-exceeded`
         : `startEndOf:startOf(${unit}):not-tight-start`;
+      const detailParts = [...reasons];
+      if (!cmpStart.ok) detailParts.push(cmpStart.diffs.join("; "));
       collector.recordDivergence({
         oracle: ORACLE,
         category,
@@ -289,9 +310,10 @@ function checkSubdayStartEnd(DateTime, collector, tz, epochMs, unit, label, tags
         luxonResult: formatLuxonDiag(dtStart),
         temporalResult: {
           inputZdt: formatTemporalDiag(zdt),
+          startZdt: formatTemporalDiag(startZdt),
           startMinus1msZdt: formatTemporalDiag(prevZdt),
         },
-        details: reasons.join("; "),
+        details: detailParts.join("; "),
       });
     }
   }
@@ -317,28 +339,42 @@ function checkSubdayStartEnd(DateTime, collector, tz, epochMs, unit, label, tags
   } else {
     const endZdt = instantToZdt(dtEnd.toMillis(), tz);
     const nextZdt = instantToZdt(dtEnd.toMillis() + 1, tz);
+    const cmpEnd = compareDateTimeToTemporal(dtEnd, endZdt);
     const escaped = !sameUnit(endZdt, zdt, unit);
     const beforeDt = dtEnd.toMillis() < dt.toMillis();
+    const crossedOffset = endZdt.offsetNanoseconds !== zdt.offsetNanoseconds;
+    const spanExceeded = dtEnd.toMillis() - dt.toMillis() >= unitMs;
     const notTightSameOffset =
       sameUnit(nextZdt, endZdt, unit) && nextZdt.offsetNanoseconds === endZdt.offsetNanoseconds;
 
-    if (escaped || beforeDt || notTightSameOffset) {
+    if (!cmpEnd.ok || escaped || beforeDt || crossedOffset || spanExceeded || notTightSameOffset) {
       const reasons = [];
+      if (!cmpEnd.ok) reasons.push("temporal-self-mismatch");
       if (escaped) reasons.push(`escaped-${unit}`);
       if (beforeDt) reasons.push("end-before-dt");
+      if (crossedOffset) reasons.push("crossed-offset");
+      if (spanExceeded) reasons.push("span-exceeded");
       if (notTightSameOffset) reasons.push("not-tight-end");
 
-      const category = escaped
+      const category = !cmpEnd.ok
+        ? `startEndOf:endOf(${unit}):temporal-self-mismatch`
+        : escaped
         ? `startEndOf:endOf(${unit}):escaped-into-other-unit`
         : beforeDt
         ? `startEndOf:endOf(${unit}):end-before-input`
+        : crossedOffset
+        ? `startEndOf:endOf(${unit}):crossed-offset`
+        : spanExceeded
+        ? `startEndOf:endOf(${unit}):span-exceeded`
         : `startEndOf:endOf(${unit}):not-tight-end`;
+      const detailParts = [...reasons];
+      if (!cmpEnd.ok) detailParts.push(cmpEnd.diffs.join("; "));
       collector.recordDivergence({
         oracle: ORACLE,
         category,
         summary: `DateTime#endOf('${unit}') violated ${reasons.join(
           "/"
-        )} invariant (e.g. non-hour/sub-minute transition causes plus({ ${unit}: 1 }) to skip or under-step)`,
+        )} invariant (e.g. non-hour/sub-minute/fold transition causes wrong subday bound)`,
         tz,
         year: zdt.year,
         tags: [...tags, label, `unit:${unit}`, ...reasons],
@@ -348,9 +384,39 @@ function checkSubdayStartEnd(DateTime, collector, tz, epochMs, unit, label, tags
         luxonResult: formatLuxonDiag(dtEnd),
         temporalResult: {
           inputZdt: formatTemporalDiag(zdt),
+          endZdt: formatTemporalDiag(endZdt),
           endPlus1msZdt: formatTemporalDiag(nextZdt),
         },
-        details: reasons.join("; "),
+        details: detailParts.join("; "),
+      });
+    }
+  }
+
+  // --- combined span check: endOf(unit) - startOf(unit) must strictly stay < unitMs ---
+  if (dtStart.isValid && dtEnd.isValid) {
+    collector.recordCheck(ORACLE);
+    const totalSpanMs = dtEnd.toMillis() - dtStart.toMillis();
+    if (totalSpanMs < 0 || totalSpanMs >= unitMs) {
+      collector.recordDivergence({
+        oracle: ORACLE,
+        category: `startEndOf:span(${unit}):span-exceeded`,
+        summary: `DateTime#endOf('${unit}') - startOf('${unit}') span out of [0, ${unitMs})`,
+        tz,
+        year: zdt.year,
+        tags: [...tags, label, `unit:${unit}`, "span-exceeded"],
+        input: `DateTime.fromMillis(${epochMs}, { zone: ${JSON.stringify(
+          tz
+        )} }) startOf/endOf(${JSON.stringify(unit)})`,
+        luxonResult: {
+          start: formatLuxonDiag(dtStart),
+          end: formatLuxonDiag(dtEnd),
+          spanMs: totalSpanMs,
+        },
+        temporalResult: {
+          inputZdt: formatTemporalDiag(zdt),
+          maxAllowedSpanMs: unitMs - 1,
+        },
+        details: `spanMs=${totalSpanMs} (expected 0 <= spanMs < ${unitMs})`,
       });
     }
   }

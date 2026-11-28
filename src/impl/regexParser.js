@@ -74,14 +74,17 @@ function simpleParse(...keys) {
 
 // ISO and SQL parsing
 const offsetRegex = /(?:([Zz])|([+-]\d\d)(?::?(\d\d))?)/;
+const isoDateOnlyOffsetRegex = /(?:([Zz])|([+-]\d\d):?(\d\d))/;
 const isoExtendedZone = `(?:${offsetRegex.source}?(?:\\[(${ianaRegex.source})\\])?)?`;
 const isoRequiredExtendedZone = RegExp(
-  `(?=.)${offsetRegex.source}?(?:\\[(${ianaRegex.source})\\])?`
+  `(?=.)${isoDateOnlyOffsetRegex.source}?(?:\\[(${ianaRegex.source})\\])?`
 );
 const isoTimeBaseRegex = /(\d\d)(?::?(\d\d)(?::?(\d\d)(?:[.,](\d{1,30}))?)?)?/;
 const isoTimeRegex = RegExp(`${isoTimeBaseRegex.source}${isoExtendedZone}`);
 const isoTimeExtensionRegex = RegExp(`(?:[Tt]${isoTimeRegex.source})?`);
 const isoYmdRegex = /([+-]\d{6}|\d{4})(?:-?(\d\d)(?:-?(\d\d))?)?/;
+const isoDateOnlyYmdRegex =
+  /([+-]\d{6}|\d{4}(?=-\d\d(?:-\d\d)?(?:[Zz+-]|\[)|\d{4}(?:[Zz+-]|\[)))(?:-?(\d\d)(?:-?(\d\d))?)?/;
 const isoWeekRegex = /(\d{4})-?W(\d\d)(?:-?(\d))?/;
 const isoOrdinalRegex = /(\d{4})-?(\d{3})/;
 const extractISOWeekData = simpleParse("weekYear", "weekNumber", "weekday");
@@ -265,7 +268,7 @@ function extractASCII(match) {
 }
 
 const isoYmdWithTimeExtensionRegex = combineRegexes(isoYmdRegex, isoTimeExtensionRegex);
-const isoYmdWithZoneRegex = combineRegexes(isoYmdRegex, isoRequiredExtendedZone);
+const isoYmdWithZoneRegex = combineRegexes(isoDateOnlyYmdRegex, isoRequiredExtendedZone);
 const isoWeekWithTimeExtensionRegex = combineRegexes(isoWeekRegex, isoTimeExtensionRegex);
 const isoOrdinalWithTimeExtensionRegex = combineRegexes(isoOrdinalRegex, isoTimeExtensionRegex);
 const isoTimeCombinedRegex = combineRegexes(isoTimeRegex);

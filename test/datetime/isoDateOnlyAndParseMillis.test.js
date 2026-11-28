@@ -27,16 +27,15 @@ describe("ISO date-only with offset/zone and parseMillis precision", () => {
         withFrozenNow(nowTs, () => {
           const utcBase = DateTime.utc(1982, 5, 25);
 
-          const yearIso = utcBase.toISO({ precision: "years" });
-          expect(yearIso).toBe("1982Z");
-          const parsedYear = DateTime.fromISO(yearIso, { setZone: true });
-          expect(parsedYear.isValid).toBe(true);
-          expect(parsedYear.toISO()).toBe("1982-01-01T00:00:00.000Z");
+          // Extended 6-digit year-only ISO strings with zone/offset remain unambiguous
+          // (4-digit "HHMMZ" such as "2024Z" is basic ISO time per ISO 8601-1 and upstream Luxon).
+          const parsedExtYear = DateTime.fromISO("+001982Z", { setZone: true });
+          expect(parsedExtYear.isValid).toBe(true);
+          expect(parsedExtYear.toISO()).toBe("1982-01-01T00:00:00.000Z");
 
-          // Regression for "2024Z" previously being parsed as today 20:24Z
-          const parsed2024 = DateTime.fromISO("2024Z", { setZone: true });
-          expect(parsed2024.isValid).toBe(true);
-          expect(parsed2024.toISO()).toBe("2024-01-01T00:00:00.000Z");
+          const parsedNegExtYear = DateTime.fromISO("-002024Z", { setZone: true });
+          expect(parsedNegExtYear.isValid).toBe(true);
+          expect(parsedNegExtYear.toISO()).toBe("-002024-01-01T00:00:00.000Z");
 
           const monthIso = utcBase.toISO({ precision: "months" });
           expect(monthIso).toBe("1982-05Z");

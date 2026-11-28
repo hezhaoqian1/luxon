@@ -22,12 +22,64 @@ function getCachedLF(locString, opts = {}) {
   return lf;
 }
 
+const UNSET_ENV_TZ = {};
+const JAN_REF_DATE = new Date(1704067200000); // 2024-01-01T00:00:00Z
+const JUL_REF_DATE = new Date(1719792000000); // 2024-07-01T00:00:00Z
+let cachedEnvTZ = UNSET_ENV_TZ;
+let cachedJanOffset = NaN;
+let cachedJulOffset = NaN;
+let cachedJanTimeString = null;
+let cachedJulTimeString = null;
+let cachedSystemTZ = null;
+
+function getSystemTimeZoneKey() {
+  const envTZ =
+    typeof process !== "undefined" && process && process.env ? process.env.TZ : undefined;
+  const janOffset = JAN_REF_DATE.getTimezoneOffset();
+  const julOffset = JUL_REF_DATE.getTimezoneOffset();
+  const janTimeString = envTZ === undefined ? JAN_REF_DATE.toTimeString() : null;
+  const julTimeString = envTZ === undefined ? JUL_REF_DATE.toTimeString() : null;
+  if (
+    cachedSystemTZ === null ||
+    envTZ !== cachedEnvTZ ||
+    janOffset !== cachedJanOffset ||
+    julOffset !== cachedJulOffset ||
+    janTimeString !== cachedJanTimeString ||
+    julTimeString !== cachedJulTimeString
+  ) {
+    const resolved = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    cachedSystemTZ =
+      resolved && resolved !== "Etc/Unknown"
+        ? resolved
+        : JSON.stringify([
+            resolved || "",
+            envTZ === undefined ? null : envTZ,
+            janOffset,
+            julOffset,
+            janTimeString,
+            julTimeString,
+          ]);
+    cachedEnvTZ = envTZ;
+    cachedJanOffset = janOffset;
+    cachedJulOffset = julOffset;
+    cachedJanTimeString = janTimeString;
+    cachedJulTimeString = julTimeString;
+  }
+  return cachedSystemTZ;
+}
+
 const intlDTCache = new Map();
 function getCachedDTF(locString, opts = {}) {
-  const key = JSON.stringify([locString, opts]);
+  const key =
+    opts && opts.timeZone
+      ? JSON.stringify([locString, opts])
+      : JSON.stringify([locString, opts, getSystemTimeZoneKey()]);
   let dtf = intlDTCache.get(key);
   if (dtf === undefined) {
     dtf = new Intl.DateTimeFormat(locString, opts);
+    if (intlDTCache.size >= MAX_INTL_CACHE_SIZE) {
+      intlDTCache.clear();
+    }
     intlDTCache.set(key, dtf);
   }
   return dtf;
@@ -500,6 +552,12 @@ export default class Locale {
 
   static resetCache() {
     sysLocaleCache = null;
+    cachedEnvTZ = UNSET_ENV_TZ;
+    cachedJanOffset = NaN;
+    cachedJulOffset = NaN;
+    cachedJanTimeString = null;
+    cachedJulTimeString = null;
+    cachedSystemTZ = null;
     intlLFCache.clear();
     intlDTCache.clear();
     intlNumCache.clear();

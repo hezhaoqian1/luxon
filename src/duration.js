@@ -146,6 +146,20 @@ function durationToMillis(matrix, vals) {
   return sum;
 }
 
+function isValidConversionFactor(conv) {
+  return Number.isFinite(conv) && conv > 0;
+}
+
+function snapFloatingPointWithScale(val, scale) {
+  if (!(Number.isFinite(scale) && scale > 0)) {
+    return snapFloatingPoint(val);
+  }
+  const r = Math.round(val);
+  const baseTol = 4 * Number.EPSILON * Math.max(1, Math.abs(r));
+  const scaledTol = Math.min(1e-6, 4 * Number.EPSILON * scale);
+  return Math.abs(val - r) < Math.max(baseTol, scaledTol) ? r : val;
+}
+
 // Remove all properties with a value of 0 from an object
 function removeZeroes(vals) {
   const newVals = {};
@@ -762,93 +776,213 @@ export default class Duration {
       units = units.map((u) => Duration.normalizeUnit(u));
     }
 
-    // built is the final result, accumulated is our "working copy" of things still to do
-    const built = {},
-      accumulated = this.toObject();
+    const targetUnits = orderedUnits.filter((u) => units.includes(u));
+    if (targetUnits.length === 0) {
+      return clone(this, { values: {} }, true);
+    }
+
+    const matrix = this.matrix;
+    const built = {};
+    const accumulated = this.toObject();
+    const lastUnit = targetUnits[targetUnits.length - 1];
 
     // Pass 1: Build up the target units largest to smallest.
-    //         Units grab as many whole units (e.g., grab "1 year" from "370 days") as they can from anything
-    //         still left in "accumulated".
-    //         Additionally, we accumulate the entire Duration in the smallest unit to determine
-    //         the overall sign of the target Duration.
-    let lastUnit;
+    let prevUnit;
     let lastUnitTotal = 0;
-    for (let i = 0; i < orderedUnits.length; i++) {
-      const k = orderedUnits[i];
-      if (units.includes(k)) {
-        if (lastUnit) {
-          // make sure lastUnitTotal stays in the correct unit
-          lastUnitTotal *= this.matrix[lastUnit][k];
-        }
-        lastUnit = k;
+    let sumAbsInLastUnit = 0;
+    let convertedAbsInLastUnit = 0;
+    let lastUnitTouchedByConversion = false;
+    const touchedByConversion = Object.create(null);
 
-        let own = 0;
-        // Grab as much as we can from "accumulated" into this unit.
-        for (const ak in accumulated) {
-          const av = accumulated[ak];
-          if (ak === k) {
-            own += av;
-          } else if (i > orderedUnits.indexOf(ak)) {
-            // ak is a larger unit than us, meaning whatever we have accumulated for it must not
-            // have fit into any higher unit. We down-convert it to this.
-            const converted = this.matrix[ak][k] * av;
+    for (let p = 0; p < targetUnits.length; p++) {
+      const k = targetUnits[p];
+      const kOrderIdx = orderedUnits.indexOf(k);
+      if (prevUnit) {
+        const factor = matrix[prevUnit] && matrix[prevUnit][k];
+        if (isValidConversionFactor(factor)) {
+          lastUnitTotal *= factor;
+          sumAbsInLastUnit *= factor;
+          convertedAbsInLastUnit *= factor;
+        }
+      }
+      prevUnit = k;
+
+      let own = 0;
+      let didConvert = false;
+      for (const ak in accumulated) {
+        const av = accumulated[ak];
+        if (av === 0) continue;
+        if (ak === k) {
+          own += av;
+          if (touchedByConversion[k]) {
+            didConvert = true;
+          }
+        } else if (kOrderIdx > orderedUnits.indexOf(ak)) {
+          const factor = matrix[ak] && matrix[ak][k];
+          if (isValidConversionFactor(factor) && Number.isFinite(av)) {
+            const converted = factor * av;
             own += converted;
             accumulated[ak] = 0;
-          } else {
-            // ak is a smaller unit than us, grab any overflow from it.
-            // e.g., 125 minutes => 2 hours, 5 minutes
-            const conv = this.matrix[k][ak];
+            didConvert = true;
+            if (
+              !(Number.isInteger(av) && Number.isInteger(factor) && Number.isSafeInteger(converted))
+            ) {
+              convertedAbsInLastUnit += Math.abs(converted);
+            }
+          }
+        } else {
+          const conv = matrix[k] && matrix[k][ak];
+          if (isValidConversionFactor(conv) && Number.isFinite(av)) {
             const toConvert = Math.trunc(av / conv);
-            accumulated[ak] -= toConvert * conv;
-            own += toConvert;
+            if (
+              toConvert !== 0 &&
+              Number.isFinite(toConvert) &&
+              Number.isFinite(toConvert * conv)
+            ) {
+              const sub = toConvert * conv;
+              accumulated[ak] -= sub;
+              own += toConvert;
+              didConvert = true;
+              if (!(Number.isInteger(conv) && Number.isSafeInteger(sub))) {
+                convertedAbsInLastUnit += Math.abs(toConvert);
+                touchedByConversion[ak] = true;
+              }
+            }
           }
         }
+      }
 
-        own = snapFloatingPoint(own);
-        // only keep the integer part for now in the hopes of putting any decimal part
-        // into a smaller unit later
+      if (k !== lastUnit || didConvert) {
+        own = snapFloatingPointWithScale(own, didConvert ? convertedAbsInLastUnit : 0);
+      }
+      if (k === lastUnit && didConvert) {
+        lastUnitTouchedByConversion = true;
+      }
+
+      if (Number.isFinite(own)) {
         accumulated[k] = own % 1;
-        lastUnitTotal += built[k] = Math.trunc(own);
+        const truncOwn = Math.trunc(own);
+        built[k] = truncOwn;
+        lastUnitTotal += truncOwn;
+        sumAbsInLastUnit += Math.abs(truncOwn);
+      } else {
+        accumulated[k] = 0;
+        built[k] = own;
+        lastUnitTotal += own;
+        sumAbsInLastUnit = Infinity;
       }
     }
 
-    // anything leftover gets converted to the last unit
-    // lastUnit must be defined since units is not empty
+    // Anything leftover gets converted to the last unit
     for (const key in accumulated) {
-      if (accumulated[key] !== 0) {
-        const toAdd =
-          key === lastUnit ? accumulated[key] : accumulated[key] / this.matrix[lastUnit][key];
+      const av = accumulated[key];
+      if (av !== 0 && Number.isFinite(av)) {
+        let toAdd;
+        if (key === lastUnit) {
+          toAdd = av;
+        } else {
+          const conv = matrix[lastUnit] && matrix[lastUnit][key];
+          if (!isValidConversionFactor(conv)) {
+            continue;
+          }
+          toAdd = av / conv;
+          lastUnitTouchedByConversion = true;
+          convertedAbsInLastUnit += Math.abs(toAdd);
+        }
         built[lastUnit] += toAdd;
         lastUnitTotal += toAdd;
+        sumAbsInLastUnit += Math.abs(toAdd);
       }
     }
 
-    // Pass 2: ensure the unit signs are consistent with the overall sign according to lastUnitTotal
-    // Do this by "borrowing" from a higher unit.
-    // Note that we only work within the target units here to avoid unexpected intermediary conversions.
+    if (lastUnitTouchedByConversion) {
+      built[lastUnit] = snapFloatingPointWithScale(built[lastUnit], convertedAbsInLastUnit);
+    }
+
+    if (Number.isNaN(lastUnitTotal)) {
+      for (let p = 0; p < targetUnits.length; p++) {
+        if (built[targetUnits[p]] === 0) built[targetUnits[p]] = 0;
+      }
+      return clone(this, { values: built }, true);
+    }
+
+    // Exact-zero cancellation check
+    const isZeroTotal =
+      lastUnitTotal === 0 ||
+      (Number.isFinite(sumAbsInLastUnit) &&
+        sumAbsInLastUnit > 0 &&
+        Math.abs(lastUnitTotal) <= 4 * Number.EPSILON * sumAbsInLastUnit);
+
+    if (isZeroTotal) {
+      for (let p = 0; p < targetUnits.length; p++) {
+        built[targetUnits[p]] = 0;
+      }
+      return clone(this, { values: built }, true);
+    }
+
     const overallSign = Math.sign(lastUnitTotal);
-    if (overallSign !== 0) {
-      for (let i = 0; i < reverseUnits.length; i++) {
-        const unit = reverseUnits[i];
-        if (unit in built) {
-          const unitValue = built[unit];
-          const unitSign = Math.sign(unitValue);
-          if (unitSign !== 0 && unitSign !== overallSign) {
-            // find the next largest unit that we have and "borrow" from it
-            for (let j = i + 1; j < reverseUnits.length; j++) {
-              const higherUnit = reverseUnits[j];
-              if (higherUnit in built) {
-                const conv = this.matrix[higherUnit][unit];
-                // we want to an integer divide by "conv" and round away from zero.
-                // For example: 3 hours, -122 minutes
-                // => -122 / 60 => -3 hours to borrow so that we get 0 hours, 58 minutes
-                // Another example: -3 hours, 122 minutes
-                // => 122 / 60 => 3 hours to borrow so that we get 0 hours, -58 minutes
-                const toBorrow = Math.trunc((unitValue + (conv - 1) * unitSign) / conv);
-                built[higherUnit] += toBorrow;
-                // this may leave a fractional part behind - it will be fixed below
-                built[unit] -= toBorrow * conv;
-                break;
+
+    // Pass 2: Bottom-up sign redistribution using Math.ceil so sub-unit fractions borrow 1
+    for (let p = targetUnits.length - 1; p >= 1; p--) {
+      const unit = targetUnits[p];
+      const unitValue = built[unit];
+      const unitSign = Math.sign(unitValue);
+      if (unitSign !== 0 && unitSign !== overallSign && Number.isFinite(unitValue)) {
+        const higherUnit = targetUnits[p - 1];
+        const conv = matrix[higherUnit] && matrix[higherUnit][unit];
+        if (isValidConversionFactor(conv)) {
+          const toBorrow = Math.ceil(Math.abs(unitValue) / conv) * unitSign;
+          const borrowed = toBorrow * conv;
+          if (Number.isFinite(toBorrow) && Number.isFinite(borrowed)) {
+            built[higherUnit] += toBorrow;
+            built[unit] -= borrowed;
+            if (!(Number.isInteger(conv) && Number.isSafeInteger(borrowed))) {
+              if (unit === lastUnit) {
+                lastUnitTouchedByConversion = true;
+                convertedAbsInLastUnit += Math.abs(borrowed);
+              } else {
+                const toLast = matrix[unit] && matrix[unit][lastUnit];
+                if (isValidConversionFactor(toLast)) {
+                  convertedAbsInLastUnit += Math.abs(borrowed) * toLast;
+                }
+              }
+            }
+            if (Math.sign(built[unit]) === unitSign) {
+              built[unit] = 0;
+            }
+          }
+        }
+      }
+    }
+
+    // Pass 2b: Top-down O(k) opposing-sign push for cascading negative lower units
+    for (let p = 0; p < targetUnits.length - 1; p++) {
+      const unit = targetUnits[p];
+      const unitValue = built[unit];
+      const unitSign = Math.sign(unitValue);
+      if (unitSign !== 0 && unitSign !== overallSign && Number.isFinite(unitValue)) {
+        const smallerUnit = targetUnits[p + 1];
+        const conv = matrix[unit] && matrix[unit][smallerUnit];
+        if (isValidConversionFactor(conv)) {
+          const pushed = unitValue * conv;
+          if (Number.isFinite(pushed)) {
+            built[smallerUnit] += pushed;
+            built[unit] = 0;
+            if (
+              !(
+                Number.isInteger(unitValue) &&
+                Number.isInteger(conv) &&
+                Number.isSafeInteger(pushed)
+              )
+            ) {
+              if (smallerUnit === lastUnit) {
+                lastUnitTouchedByConversion = true;
+                convertedAbsInLastUnit += Math.abs(pushed);
+              } else {
+                const toLast = matrix[smallerUnit] && matrix[smallerUnit][lastUnit];
+                if (isValidConversionFactor(toLast)) {
+                  convertedAbsInLastUnit += Math.abs(pushed) * toLast;
+                }
               }
             }
           }
@@ -856,46 +990,154 @@ export default class Duration {
       }
     }
 
-    // Pass 3: ensure any fractional parts created by the sign redistribution above are
-    // distributed to lower order units again
-    for (let i = 0; i < orderedUnits.length; i++) {
-      const unit = orderedUnits[i];
-      // last unit keeps fractions
-      if (unit !== lastUnit && unit in built) {
-        const unitValue = built[unit];
+    if (Math.sign(built[lastUnit]) === -overallSign) {
+      built[lastUnit] = 0;
+    }
+
+    // Pass 3 & Pass 4 convergence loop with hard iteration cap
+    const maxIter = targetUnits.length * 4 + 16;
+    for (let pass = 0; pass < maxIter; pass++) {
+      let changed = false;
+
+      // Pass 3: Distribute fractional parts of non-last target units downward
+      for (let p = 0; p < targetUnits.length - 1; p++) {
+        const unit = targetUnits[p];
+        const rawVal = built[unit];
+        if (!Number.isFinite(rawVal)) continue;
+        const toLast = matrix[unit] && matrix[unit][lastUnit];
+        const unitScale = isValidConversionFactor(toLast) ? convertedAbsInLastUnit / toLast : 0;
+        const unitValue = snapFloatingPointWithScale(rawVal, unitScale);
+        if (unitValue !== rawVal) {
+          built[unit] = unitValue;
+        }
         if (!Number.isInteger(unitValue)) {
-          // find the next unit down to convert it into
-          for (let j = i + 1; j < orderedUnits.length; j++) {
-            const smallerUnit = orderedUnits[j];
-            if (smallerUnit in built) {
-              const conv = this.matrix[unit][smallerUnit];
-              const unitFrac = unitValue % 1;
+          const smallerUnit = targetUnits[p + 1];
+          const conv = matrix[unit] && matrix[unit][smallerUnit];
+          if (isValidConversionFactor(conv)) {
+            const unitFrac = unitValue % 1;
+            const pushed = unitFrac * conv;
+            if (Number.isFinite(pushed)) {
               built[unit] = Math.trunc(unitValue);
-              built[smallerUnit] += unitFrac * conv;
-              break;
+              built[smallerUnit] += pushed;
+              if (smallerUnit === lastUnit) {
+                lastUnitTouchedByConversion = true;
+              }
+              changed = true;
             }
           }
         }
       }
-    }
 
-    // Pass 4: make sure any overflowing units get converted into a higher unit
-    for (let i = 0; i < reverseUnits.length; i++) {
-      const unit = reverseUnits[i];
-      if (units.includes(unit)) {
-        for (const ak in built) {
-          if (i > reverseUnits.indexOf(ak)) {
-            // unit is a larger unit than ak
-            // try to up-convert any overflow in "ak"
-            // for example, 61 minutes => 1 hour, 1 minute
-            const conv = this.matrix[unit][ak];
-            const av = built[ak];
-            const toConvert = Math.trunc(av / conv);
-            built[unit] += toConvert;
-            built[ak] -= toConvert * conv;
+      if (lastUnitTouchedByConversion && Number.isFinite(built[lastUnit])) {
+        const snappedLast = snapFloatingPointWithScale(built[lastUnit], convertedAbsInLastUnit);
+        if (snappedLast !== built[lastUnit]) {
+          built[lastUnit] = snappedLast;
+        }
+      }
+
+      // Pass 4a: Single-unit carry from smaller target unit into larger target unit
+      for (let p = 0; p < targetUnits.length - 1; p++) {
+        const unit = targetUnits[p];
+        for (let q = p + 1; q < targetUnits.length; q++) {
+          const ak = targetUnits[q];
+          const av = built[ak];
+          const conv = matrix[unit] && matrix[unit][ak];
+          if (!Number.isFinite(av) || !isValidConversionFactor(conv)) continue;
+          const toConvert = Math.trunc(av / conv);
+          if (toConvert !== 0 && Number.isFinite(toConvert) && Number.isFinite(toConvert * conv)) {
+            const sub = toConvert * conv;
+            const nextAv = av - sub;
+            if (nextAv !== av) {
+              built[unit] += toConvert;
+              built[ak] = Math.sign(nextAv) === -overallSign ? 0 : nextAv;
+              if (!(Number.isInteger(conv) && Number.isSafeInteger(sub))) {
+                if (ak === lastUnit) {
+                  lastUnitTouchedByConversion = true;
+                  convertedAbsInLastUnit += Math.abs(sub);
+                } else {
+                  const toLast = matrix[ak] && matrix[ak][lastUnit];
+                  if (isValidConversionFactor(toLast)) {
+                    convertedAbsInLastUnit += Math.abs(sub) * toLast;
+                  }
+                }
+              }
+              changed = true;
+            }
           }
         }
       }
+
+      // Pass 4b: Combined multi-unit tail carry evaluated in lastUnit scale
+      for (let p = 0; p < targetUnits.length - 2; p++) {
+        const unit = targetUnits[p];
+        const unitInLast = matrix[unit] && matrix[unit][lastUnit];
+        if (!isValidConversionFactor(unitInLast)) continue;
+
+        const lastVal = built[lastUnit];
+        let tailInt = 0;
+        let validTail = Number.isFinite(lastVal);
+        let exactTail = Number.isInteger(unitInLast);
+        for (let q = p + 1; q < targetUnits.length - 1; q++) {
+          const qUnit = targetUnits[q];
+          const qVal = built[qUnit];
+          const qToLast = matrix[qUnit] && matrix[qUnit][lastUnit];
+          if (!Number.isFinite(qVal) || !isValidConversionFactor(qToLast)) {
+            validTail = false;
+            break;
+          }
+          const qInLast = qVal * qToLast;
+          if (!Number.isInteger(qToLast) || !Number.isSafeInteger(qInLast)) {
+            exactTail = false;
+          }
+          tailInt += qInLast;
+        }
+
+        if (!validTail || !Number.isFinite(tailInt)) continue;
+
+        const absTailInt = overallSign * tailInt;
+        const absLast = overallSign * lastVal;
+        if (absTailInt < 0 || absLast < 0) continue;
+
+        const tailCarry = Math.floor(absTailInt / unitInLast);
+        const remInt = absTailInt - tailCarry * unitInLast;
+        const needed = unitInLast - remInt;
+
+        let carryMag = tailCarry;
+        let remMag;
+        if (absLast >= needed) {
+          const extraCarry = 1 + Math.floor((absLast - needed) / unitInLast);
+          carryMag += extraCarry;
+          remMag = absLast - needed - (extraCarry - 1) * unitInLast;
+        } else {
+          remMag = remInt + absLast;
+        }
+
+        if (carryMag > 0 && Number.isFinite(carryMag) && Number.isFinite(remMag)) {
+          const carry = overallSign * carryMag;
+          const rem = remMag <= 0 ? 0 : overallSign * remMag;
+          built[unit] += carry;
+          for (let q = p + 1; q < targetUnits.length - 1; q++) {
+            built[targetUnits[q]] = 0;
+          }
+          built[lastUnit] = rem;
+          if (!exactTail || !Number.isSafeInteger(carryMag * unitInLast)) {
+            lastUnitTouchedByConversion = true;
+            convertedAbsInLastUnit += carryMag * unitInLast;
+          }
+          changed = true;
+        }
+      }
+
+      if (!changed) break;
+    }
+
+    // Final -0 cleanup
+    if (Math.sign(built[lastUnit]) === -overallSign) {
+      built[lastUnit] = 0;
+    }
+    for (let p = 0; p < targetUnits.length; p++) {
+      const u = targetUnits[p];
+      if (built[u] === 0) built[u] = 0;
     }
 
     return clone(this, { values: built }, true);

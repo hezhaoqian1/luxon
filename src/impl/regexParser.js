@@ -143,7 +143,7 @@ const isoTimeOnly = RegExp(`^T?${isoTimeBaseRegex.source}$`);
 // ISO duration parsing
 
 const isoDuration =
-  /^-?P(?:(?:(-?\d{1,20}(?:\.\d{1,20})?)Y)?(?:(-?\d{1,20}(?:\.\d{1,20})?)M)?(?:(-?\d{1,20}(?:\.\d{1,20})?)W)?(?:(-?\d{1,20}(?:\.\d{1,20})?)D)?(?:T(?:(-?\d{1,20}(?:\.\d{1,20})?)H)?(?:(-?\d{1,20}(?:\.\d{1,20})?)M)?(?:(-?\d{1,20})(?:[.,](-?\d{1,20}))?S)?)?)$/;
+  /^-?P(?=[-\dT])(?:(?:(-?\d{1,309}(?:\.\d{1,325})?)Y)?(?:(-?\d{1,309}(?:\.\d{1,325})?)M)?(?:(-?\d{1,309}(?:\.\d{1,325})?)W)?(?:(-?\d{1,309}(?:\.\d{1,325})?)D)?(?:T(?=[-\d])(?:(-?\d{1,309}(?:\.\d{1,325})?)H)?(?:(-?\d{1,309}(?:\.\d{1,325})?)M)?(?:(-?\d{1,309})(?:[.,](\d{1,325}))?S)?)?)$/;
 
 function extractISODuration(match) {
   const [s, yearStr, monthStr, weekStr, dayStr, hourStr, minuteStr, secondStr, millisecondsStr] =
@@ -155,18 +155,25 @@ function extractISODuration(match) {
   const maybeNegate = (num, force = false) =>
     num !== undefined && (force || (num && hasNegativePrefix)) ? -num : num;
 
-  return [
-    {
-      years: maybeNegate(parseFloating(yearStr)),
-      months: maybeNegate(parseFloating(monthStr)),
-      weeks: maybeNegate(parseFloating(weekStr)),
-      days: maybeNegate(parseFloating(dayStr)),
-      hours: maybeNegate(parseFloating(hourStr)),
-      minutes: maybeNegate(parseFloating(minuteStr)),
-      seconds: maybeNegate(parseFloating(secondStr), secondStr === "-0"),
-      milliseconds: maybeNegate(parseMillis(millisecondsStr), negativeSeconds),
-    },
-  ];
+  const parsed = {
+    years: maybeNegate(parseFloating(yearStr)),
+    months: maybeNegate(parseFloating(monthStr)),
+    weeks: maybeNegate(parseFloating(weekStr)),
+    days: maybeNegate(parseFloating(dayStr)),
+    hours: maybeNegate(parseFloating(hourStr)),
+    minutes: maybeNegate(parseFloating(minuteStr)),
+    seconds: maybeNegate(parseFloating(secondStr), secondStr === "-0"),
+    milliseconds: maybeNegate(parseMillis(millisecondsStr), negativeSeconds),
+  };
+
+  for (const key in parsed) {
+    const v = parsed[key];
+    if (v !== undefined && !Number.isFinite(v)) {
+      return [null, null];
+    }
+  }
+
+  return [parsed];
 }
 
 // These are a little braindead. EDT *should* tell us that we're in, say, America/New_York

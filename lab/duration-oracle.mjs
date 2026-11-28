@@ -128,20 +128,6 @@ export const DOCUMENTED_DURATION_SEMANTICS = Object.freeze({
  */
 export const TRACKED_DURATION_BUGS = Object.freeze({
   // --- Duration-Batch-B: ISO 8601 parsing & serialization ---
-  fromISO_accepts_empty_or_trailing_t: {
-    severity: "P1",
-    plannedBatch: "Duration-Batch-B",
-    method: "Duration.fromISO",
-    summary:
-      "Duration.fromISO() accepts empty designators ('P', 'PT', '-P', '-PT') and trailing 'T' ('P1Y2MT', 'P1YT', 'P1DT').",
-  },
-  fromISO_throws_on_malformed_sign_pt1_neg5s: {
-    severity: "P1",
-    plannedBatch: "Duration-Batch-B",
-    method: "Duration.fromISO",
-    summary:
-      "Duration.fromISO('PT1.-5S') throws InvalidArgumentError ('Invalid unit value NaN') instead of returning Invalid Duration.",
-  },
   toISO_emits_scientific_notation_ge_1e21: {
     severity: "P1",
     plannedBatch: "Duration-Batch-B",
@@ -155,13 +141,6 @@ export const TRACKED_DURATION_BUGS = Object.freeze({
     method: "Duration#toISO",
     summary:
       "Duration#toISO() calls roundTo(seconds + milliseconds / 1000, 3) which multiplies by 1000 and overflows >= 1e306 seconds into 'PTInfinityS'.",
-  },
-  fromISO_rejects_21plus_digit_toISO_output: {
-    severity: "P1",
-    plannedBatch: "Duration-Batch-B",
-    method: "Duration#toISO/fromISO",
-    summary:
-      "FUZZ-4: regexParser.js caps ISO duration integer/fractional digits at {1,20}, rejecting toISO() output for >=1e20 integers and 21-digit fractions (e.g. quarters: -0.00001).",
   },
   toISO_tiny_negative_emits_negative_zero_string: {
     severity: "P2",

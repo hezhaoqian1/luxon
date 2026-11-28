@@ -1360,7 +1360,7 @@ export default class Duration {
    * @return {boolean}
    */
   equals(other) {
-    if (!this.isValid || !other.isValid) {
+    if (!this.isValid || !Duration.isDuration(other) || !other.isValid) {
       return false;
     }
 

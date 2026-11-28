@@ -156,13 +156,6 @@ export const TRACKED_DURATION_BUGS = Object.freeze({
     summary:
       "DateTime#plus/minus drops custom dur.matrix inside adjustTime() when converting fractional units to ms.",
   },
-  equals_throws_on_null_or_undefined: {
-    severity: "P2",
-    plannedBatch: "Duration-Batch-C",
-    method: "Duration#equals",
-    summary:
-      "Duration#equals(other) throws TypeError on null, undefined, or non-Duration objects with isValid=true (e.g. DateTime, { isValid: true }) instead of guarding via Duration.isDuration(other) and returning false.",
-  },
 });
 
 export function lookupDurationPolicy(id) {

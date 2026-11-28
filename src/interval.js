@@ -1,7 +1,7 @@
 import DateTime, { friendlyDateTime, parseDataToDateTime } from "./datetime.js";
 import Duration from "./duration.js";
 import Settings from "./settings.js";
-import { InvalidArgumentError, InvalidIntervalError } from "./errors.js";
+import { InvalidArgumentError, InvalidDateTimeError, InvalidIntervalError } from "./errors.js";
 import Invalid from "./impl/invalid.js";
 import Formatter from "./impl/formatter.js";
 import * as Formats from "./impl/formats.js";
@@ -14,9 +14,17 @@ const HOUR_MS = 3600000;
 const DAY_MS = 86400000;
 const MAX_DATE = 8640000000000000;
 const OFFSET_PROBE_STEP_MS = 5 * DAY_MS;
+const PERIODIC_STEP_MS = 28 * DAY_MS;
 const MAX_SUBDAY_SCAN_SPAN_MS = 200 * 365 * DAY_MS;
+// Earliest transition in IANA tzdb is 1844-12-31; all non-periodic rules end before 2100.
+const HISTORICAL_START = Date.UTC(1840, 0, 1);
+const FUTURE_BASE = Date.UTC(2100, 0, 1);
+const GREGORIAN_400Y_MS = 146097 * DAY_MS;
+const MAX_PERIODIC_CACHE_SIZE = 1024;
 // Last sub-minute offset in IANA tzdb ended in 1972 (Africa/Monrovia).
 const SUBMINUTE_OFFSET_CUTOFF_TS = 94694400000; // 1973-01-01T00:00:00.000Z
+
+const periodicSubdayCache = new Map();
 
 // Howard Hinnant's proleptic Gregorian civil_from_days:
 // maps integer day number since 1970-01-01 to { year, month } without Date.UTC.
@@ -35,61 +43,116 @@ function civilYearMonthFromDayNumber(z) {
   return { year, month };
 }
 
-// Count distinct local (unitSlot, offset) buckets touched by [firstTs, lastTs] in zone.
-function countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, unitMs) {
-  const firstOMs = Math.round(firstO * MINUTE_MS);
-  if (zone.isUniversal || lastTs - firstTs > MAX_SUBDAY_SCAN_SPAN_MS) {
-    return Math.floor((lastTs + firstOMs) / unitMs) - Math.floor((firstTs + firstOMs) / unitMs) + 1;
+function safeZoneOffset(zone, ts) {
+  let o = zone.offset(ts);
+  if (Number.isNaN(o)) {
+    if (ts > MAX_DATE - DAY_MS) {
+      o = zone.offset(ts - DAY_MS);
+    } else if (ts < -MAX_DATE + DAY_MS) {
+      o = zone.offset(ts + DAY_MS);
+    }
+  }
+  return o;
+}
+
+// Find the exact transition millisecond hi in (lo, hi] where offset(hi) !== loO.
+function findTransition(zone, lo, hi, loO) {
+  if (hi - lo > HOUR_MS) {
+    let hLo = Math.floor(lo / HOUR_MS);
+    let hHi = Math.floor(hi / HOUR_MS);
+    while (hHi - hLo > 1) {
+      const hMid = hLo + Math.floor((hHi - hLo) / 2);
+      const midO = safeZoneOffset(zone, hMid * HOUR_MS);
+      if (Number.isNaN(midO)) {
+        return NaN;
+      }
+      if (midO === loO) {
+        hLo = hMid;
+      } else {
+        hHi = hMid;
+      }
+    }
+    const tLeft = Math.max(lo, hLo * HOUR_MS);
+    const tRight = Math.min(hi, hHi * HOUR_MS);
+    if (tRight > tLeft) {
+      const rightO = safeZoneOffset(zone, tRight);
+      if (Number.isNaN(rightO)) {
+        return NaN;
+      }
+      if (rightO !== loO) {
+        const beforeRightO = safeZoneOffset(zone, tRight - 1);
+        if (Number.isNaN(beforeRightO)) {
+          return NaN;
+        }
+        if (beforeRightO === loO) {
+          return tRight;
+        }
+        lo = tLeft;
+        hi = tRight - 1;
+      } else {
+        lo = tRight;
+      }
+    }
   }
 
+  while (hi - lo > 1) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    const midO = safeZoneOffset(zone, mid);
+    if (Number.isNaN(midO)) {
+      return NaN;
+    }
+    if (midO === loO) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return hi;
+}
+
+function singleOffsetCount(firstTs, lastTs, o, unitMs) {
+  const oMs = Math.round(o * MINUTE_MS);
+  return Math.floor((lastTs + oMs) / unitMs) - Math.floor((firstTs + oMs) / unitMs) + 1;
+}
+
+function sameSubdayBucket(zone, t1, t2, unitMs) {
+  const o1 = safeZoneOffset(zone, t1);
+  const o2 = safeZoneOffset(zone, t2);
+  if (Number.isNaN(o1) || Number.isNaN(o2) || o1 !== o2) {
+    return 0;
+  }
+  const oMs = Math.round(o1 * MINUTE_MS);
+  return Math.floor((t1 + oMs) / unitMs) === Math.floor((t2 + oMs) / unitMs) ? 1 : 0;
+}
+
+function scanSubdayRange(zone, firstTs, lastTs, firstO, unitMs, stepMs) {
   let total = 0;
   let segStart = firstTs;
   let cursor = firstTs;
   let curO = firstO;
 
   while (segStart <= lastTs) {
-    let probe = Math.min(lastTs, cursor + OFFSET_PROBE_STEP_MS);
-    let probeO = zone.offset(probe);
-    if (Number.isNaN(probeO) && probe > MAX_DATE - DAY_MS) {
-      if (probe - DAY_MS > cursor) {
-        probe -= DAY_MS;
-        probeO = zone.offset(probe);
-      } else {
-        probeO = curO;
-      }
-    }
+    const probe = Math.min(lastTs, cursor + stepMs);
+    const probeO = safeZoneOffset(zone, probe);
     if (Number.isNaN(probeO)) {
       return NaN;
     }
 
     if (probeO === curO) {
       if (probe === lastTs) {
-        const curOMs = Math.round(curO * MINUTE_MS);
-        total +=
-          Math.floor((lastTs + curOMs) / unitMs) - Math.floor((segStart + curOMs) / unitMs) + 1;
+        total += singleOffsetCount(segStart, lastTs, curO, unitMs);
         break;
       }
       cursor = probe;
     } else {
-      let lo = cursor;
-      let hi = probe;
-      while (hi - lo > 1) {
-        const mid = lo + Math.floor((hi - lo) / 2);
-        const midO = zone.offset(mid);
-        if (Number.isNaN(midO)) {
-          return NaN;
-        }
-        if (midO === curO) {
-          lo = mid;
-        } else {
-          hi = mid;
-        }
+      const hi = findTransition(zone, cursor, probe, curO);
+      if (Number.isNaN(hi)) {
+        return NaN;
       }
-      const curOMs = Math.round(curO * MINUTE_MS);
-      total += Math.floor((lo + curOMs) / unitMs) - Math.floor((segStart + curOMs) / unitMs) + 1;
+      total += singleOffsetCount(segStart, hi - 1, curO, unitMs);
       segStart = hi;
       cursor = hi;
-      curO = zone.offset(hi);
+      curO = safeZoneOffset(zone, hi);
       if (Number.isNaN(curO)) {
         return NaN;
       }
@@ -97,6 +160,226 @@ function countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, unitMs) {
   }
 
   return total;
+}
+
+function getPeriodicInfo(zone, unitMs) {
+  const key = `${zone.type}|${zone.name}|${unitMs}`;
+  let info = periodicSubdayCache.get(key);
+  if (info !== undefined) {
+    return info;
+  }
+
+  const yearEnd = Date.UTC(2101, 0, 1);
+  const jan1O = safeZoneOffset(zone, FUTURE_BASE);
+  let cursor = FUTURE_BASE;
+  let curO = jan1O;
+  let aligned = !Number.isNaN(jan1O);
+  let yearlyExtra = 0;
+  let nearYearBoundary = Number.isNaN(jan1O);
+  const margin = 15 * DAY_MS;
+
+  while (cursor < yearEnd && !Number.isNaN(curO)) {
+    const probe = Math.min(yearEnd, cursor + PERIODIC_STEP_MS);
+    const probeO = safeZoneOffset(zone, probe);
+    if (Number.isNaN(probeO)) {
+      aligned = false;
+      nearYearBoundary = true;
+      break;
+    }
+    if (probeO !== curO) {
+      const T = findTransition(zone, cursor, probe, curO);
+      if (Number.isNaN(T)) {
+        aligned = false;
+        nearYearBoundary = true;
+        break;
+      }
+      const postO = safeZoneOffset(zone, T);
+      if (Number.isNaN(postO)) {
+        aligned = false;
+        nearYearBoundary = true;
+        break;
+      }
+      const preMs = Math.round(curO * MINUTE_MS);
+      const postMs = Math.round(postO * MINUTE_MS);
+      if ((postMs - preMs) % unitMs !== 0 || (T + preMs) % unitMs !== 0) {
+        aligned = false;
+      }
+      yearlyExtra += Math.floor((T - 1 + preMs) / unitMs) - Math.floor((T + postMs) / unitMs) + 1;
+      if (T - FUTURE_BASE < margin || yearEnd - T < margin) {
+        nearYearBoundary = true;
+      }
+      cursor = T;
+      curO = postO;
+    } else {
+      cursor = probe;
+    }
+  }
+
+  const endO = safeZoneOffset(zone, yearEnd);
+  const canUseYearly = !aligned && !nearYearBoundary && endO === jan1O;
+
+  info = {
+    aligned,
+    canUseYearly,
+    jan1O,
+    yearlyExtra,
+    cycleInc: null,
+    histFullCount: null,
+  };
+  if (periodicSubdayCache.size >= MAX_PERIODIC_CACHE_SIZE) {
+    periodicSubdayCache.clear();
+  }
+  periodicSubdayCache.set(key, info);
+  return info;
+}
+
+function countPeriodicSegment(zone, firstTs, lastTs, firstO, unitMs) {
+  const info = getPeriodicInfo(zone, unitMs);
+  if (info.aligned) {
+    return singleOffsetCount(firstTs, lastTs, firstO, unitMs);
+  }
+
+  if (info.canUseYearly) {
+    const y1 = new Date(firstTs).getUTCFullYear();
+    const y2 = new Date(lastTs).getUTCFullYear();
+    if (y2 - y1 <= 1) {
+      return scanSubdayRange(zone, firstTs, lastTs, firstO, unitMs, PERIODIC_STEP_MS);
+    }
+    const midStart = Date.UTC(y1 + 1, 0, 1);
+    const midEnd = Date.UTC(y2, 0, 1) - 1;
+    const fullYears = y2 - y1 - 1;
+    const lastYearStart = midEnd + 1;
+    const lastYearO = safeZoneOffset(zone, lastYearStart);
+    if (Number.isNaN(lastYearO)) {
+      return NaN;
+    }
+
+    let total = scanSubdayRange(zone, firstTs, midStart - 1, firstO, unitMs, PERIODIC_STEP_MS);
+    total -= sameSubdayBucket(zone, midStart - 1, midStart, unitMs);
+    total += singleOffsetCount(midStart, midEnd, info.jan1O, unitMs) + fullYears * info.yearlyExtra;
+    total -= sameSubdayBucket(zone, midEnd, lastYearStart, unitMs);
+    total += scanSubdayRange(zone, lastYearStart, lastTs, lastYearO, unitMs, PERIODIC_STEP_MS);
+    return total;
+  }
+
+  // Fallback for any zone whose post-2100 rule transitions near Jan 1: exact 400-year period.
+  const span = lastTs - firstTs;
+  const fullCycles = Math.floor(span / GREGORIAN_400Y_MS);
+  const rem = span - fullCycles * GREGORIAN_400Y_MS;
+
+  let cycleInc = 0;
+  if (fullCycles > 0) {
+    if (info.cycleInc === null) {
+      const oBase = safeZoneOffset(zone, FUTURE_BASE);
+      if (Number.isNaN(oBase)) {
+        return NaN;
+      }
+      const cycleCount = scanSubdayRange(
+        zone,
+        FUTURE_BASE,
+        FUTURE_BASE + GREGORIAN_400Y_MS,
+        oBase,
+        unitMs,
+        PERIODIC_STEP_MS
+      );
+      if (Number.isNaN(cycleCount)) {
+        return NaN;
+      }
+      info.cycleInc = cycleCount - 1;
+    }
+    cycleInc = info.cycleInc;
+  }
+
+  const shift = firstTs - FUTURE_BASE;
+  const aCycles = Math.floor(shift / GREGORIAN_400Y_MS);
+  const a0 = FUTURE_BASE + (shift - aCycles * GREGORIAN_400Y_MS);
+  const o0 = safeZoneOffset(zone, a0);
+  if (Number.isNaN(o0)) {
+    return NaN;
+  }
+  return fullCycles * cycleInc + scanSubdayRange(zone, a0, a0 + rem, o0, unitMs, PERIODIC_STEP_MS);
+}
+
+// Count distinct local (unitSlot, offset) buckets touched by [firstTs, lastTs] in zone.
+function countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, unitMs) {
+  if (zone.isUniversal) {
+    return singleOffsetCount(firstTs, lastTs, firstO, unitMs);
+  }
+
+  if (zone.type !== "iana" && zone.type !== "system") {
+    if (lastTs - firstTs > MAX_SUBDAY_SCAN_SPAN_MS) {
+      return singleOffsetCount(firstTs, lastTs, firstO, unitMs);
+    }
+    return scanSubdayRange(zone, firstTs, lastTs, firstO, unitMs, OFFSET_PROBE_STEP_MS);
+  }
+
+  // Additive 3-segment decomposition anchored at 1840-01-01Z and 2100-01-01Z.
+  let total = 0;
+  let hasPrev = false;
+  let prevEnd = 0;
+
+  if (firstTs < HISTORICAL_START) {
+    const s1End = Math.min(lastTs, HISTORICAL_START - 1);
+    total += singleOffsetCount(firstTs, s1End, firstO, unitMs);
+    hasPrev = true;
+    prevEnd = s1End;
+  }
+
+  if (firstTs < FUTURE_BASE && lastTs >= HISTORICAL_START) {
+    const s2Start = Math.max(firstTs, HISTORICAL_START);
+    const s2End = Math.min(lastTs, FUTURE_BASE - 1);
+    if (hasPrev) {
+      total -= sameSubdayBucket(zone, prevEnd, s2Start, unitMs);
+    }
+    if (s2Start === HISTORICAL_START && s2End === FUTURE_BASE - 1) {
+      const info = getPeriodicInfo(zone, unitMs);
+      if (info.histFullCount === null) {
+        const s2O = s2Start === firstTs ? firstO : safeZoneOffset(zone, s2Start);
+        if (Number.isNaN(s2O)) {
+          return NaN;
+        }
+        const fullCount = scanSubdayRange(zone, s2Start, s2End, s2O, unitMs, OFFSET_PROBE_STEP_MS);
+        if (Number.isNaN(fullCount)) {
+          return NaN;
+        }
+        info.histFullCount = fullCount;
+      }
+      total += info.histFullCount;
+    } else {
+      const s2O = s2Start === firstTs ? firstO : safeZoneOffset(zone, s2Start);
+      if (Number.isNaN(s2O)) {
+        return NaN;
+      }
+      total += scanSubdayRange(zone, s2Start, s2End, s2O, unitMs, OFFSET_PROBE_STEP_MS);
+    }
+    hasPrev = true;
+    prevEnd = s2End;
+  }
+
+  if (lastTs >= FUTURE_BASE) {
+    const s3Start = Math.max(firstTs, FUTURE_BASE);
+    const s3O = s3Start === firstTs ? firstO : safeZoneOffset(zone, s3Start);
+    if (Number.isNaN(s3O)) {
+      return NaN;
+    }
+    if (hasPrev) {
+      total -= sameSubdayBucket(zone, prevEnd, s3Start, unitMs);
+    }
+    total += countPeriodicSegment(zone, s3Start, lastTs, s3O, unitMs);
+  }
+
+  return total;
+}
+
+function safePlus(dt, dur) {
+  try {
+    return dt.plus(dur);
+  } catch (e) {
+    if (e instanceof InvalidDateTimeError) {
+      return null;
+    }
+    throw e;
+  }
 }
 
 // checks if the start is equal to or before the end
@@ -349,6 +632,14 @@ export default class Interval {
   }
 
   /**
+   * Reset local caches. Should only be necessary in testing scenarios.
+   * @return {void}
+   */
+  static resetCache() {
+    periodicSubdayCache.clear();
+  }
+
+  /**
    * Returns the start of the Interval
    * @type {DateTime}
    */
@@ -366,8 +657,9 @@ export default class Interval {
   }
 
   /**
-   * Returns the last DateTime included in the interval (since end is not part of the interval)
-   * @type {DateTime}
+   * Returns the last DateTime included in the interval (since end is not part of the interval),
+   * or null if the interval is invalid or empty.
+   * @type {DateTime|null}
    */
   get lastDateTime() {
     return this.isValid ? (this.e && !this.isEmpty() ? this.e.minus(1) : null) : null;
@@ -407,7 +699,9 @@ export default class Interval {
   }
 
   /**
-   * Returns the count of minutes, hours, days, months, or years included in the Interval, even in part.
+   * Returns the count of milliseconds, seconds, minutes, hours, days, weeks, months, quarters, or years
+   * included in the Interval, even in part, evaluated in the start DateTime's zone.
+   * Returns `0` for an empty interval and `NaN` for an invalid interval.
    * Unlike {@link Interval#length} this counts sections of the calendar, not periods of time, e.g. specifying 'day'
    * asks 'what dates are included in this interval?', not 'how many days long is this interval?'
    * @param {string} [unit='milliseconds'] - the unit of time to count.
@@ -431,7 +725,7 @@ export default class Interval {
     }
 
     const zone = this.s.zone;
-    let firstO = firstTs === this.s.ts ? this.s.o : zone.offset(firstTs);
+    let firstO = firstTs === this.s.ts ? this.s.o : safeZoneOffset(zone, firstTs);
     if (Number.isNaN(firstO)) {
       firstO = this.s.o;
     }
@@ -461,10 +755,7 @@ export default class Interval {
     if (lastTs === firstTs || zone.isUniversal) {
       lastO = firstO;
     } else {
-      lastO = zone.offset(lastTs);
-      if (Number.isNaN(lastO) && lastTs > MAX_DATE - DAY_MS) {
-        lastO = zone.offset(lastTs - DAY_MS);
-      }
+      lastO = safeZoneOffset(zone, lastTs);
       if (Number.isNaN(lastO)) {
         return NaN;
       }
@@ -472,19 +763,57 @@ export default class Interval {
 
     const d1 = Math.floor((firstTs + Math.round(firstO * MINUTE_MS)) / DAY_MS);
     const d2 = Math.floor((lastTs + Math.round(lastO * MINUTE_MS)) / DAY_MS);
+    let dMin = Math.min(d1, d2);
+    let dMax = Math.max(d1, d2);
+
+    if (!zone.isUniversal && firstTs < lastTs) {
+      const withinDay = lastTs - firstTs <= DAY_MS;
+      const probeS = withinDay ? lastTs : firstTs + DAY_MS;
+      const oProbeS = withinDay ? lastO : safeZoneOffset(zone, probeS);
+      if (!Number.isNaN(oProbeS) && oProbeS < firstO) {
+        const T = findTransition(zone, firstTs, probeS, firstO);
+        if (!Number.isNaN(T)) {
+          const oAfter = safeZoneOffset(zone, T);
+          if (!Number.isNaN(oAfter)) {
+            const dBefore = Math.floor((T - 1 + Math.round(firstO * MINUTE_MS)) / DAY_MS);
+            const dAfter = Math.floor((T + Math.round(oAfter * MINUTE_MS)) / DAY_MS);
+            dMin = Math.min(dMin, dBefore, dAfter);
+            dMax = Math.max(dMax, dBefore, dAfter);
+          }
+        }
+      }
+
+      if (!withinDay) {
+        const probeE = lastTs - DAY_MS;
+        const oProbeE = safeZoneOffset(zone, probeE);
+        if (!Number.isNaN(oProbeE) && oProbeE > lastO) {
+          const T = findTransition(zone, probeE, lastTs, oProbeE);
+          if (!Number.isNaN(T)) {
+            const oBefore = safeZoneOffset(zone, T - 1);
+            const oAfter = safeZoneOffset(zone, T);
+            if (!Number.isNaN(oBefore) && !Number.isNaN(oAfter)) {
+              const dBefore = Math.floor((T - 1 + Math.round(oBefore * MINUTE_MS)) / DAY_MS);
+              const dAfter = Math.floor((T + Math.round(oAfter * MINUTE_MS)) / DAY_MS);
+              dMin = Math.min(dMin, dBefore, dAfter);
+              dMax = Math.max(dMax, dBefore, dAfter);
+            }
+          }
+        }
+      }
+    }
 
     if (normalizedUnit === "days") {
-      return d2 - d1 + 1;
+      return dMax - dMin + 1;
     }
     if (normalizedUnit === "weeks") {
       const startOfWeek = opts && opts.useLocaleWeeks ? this.s.loc.getStartOfWeek() : 1;
-      const w1 = d1 - floorMod(d1 + 4 - startOfWeek, 7);
-      const w2 = d2 - floorMod(d2 + 4 - startOfWeek, 7);
+      const w1 = dMin - floorMod(dMin + 4 - startOfWeek, 7);
+      const w2 = dMax - floorMod(dMax + 4 - startOfWeek, 7);
       return (w2 - w1) / 7 + 1;
     }
 
-    const c1 = civilYearMonthFromDayNumber(d1);
-    const c2 = civilYearMonthFromDayNumber(d2);
+    const c1 = civilYearMonthFromDayNumber(dMin);
+    const c2 = civilYearMonthFromDayNumber(dMax);
 
     if (normalizedUnit === "months") {
       return c2.year * 12 + c2.month - (c1.year * 12 + c1.month) + 1;
@@ -565,8 +894,10 @@ export default class Interval {
   }
 
   /**
-   * Split this Interval at each of the specified DateTimes
-   * @param {...DateTime} dateTimes - the unit of time to count.
+   * Split this Interval at each of the specified DateTimes.
+   * Split points that are invalid, duplicated, or outside `(start, end)` are ignored.
+   * Returns `[]` if this Interval is invalid or empty.
+   * @param {...DateTime} dateTimes - the DateTimes at which to split this Interval.
    * @return {Array}
    */
   splitAt(...dateTimes) {
@@ -593,16 +924,26 @@ export default class Interval {
 
   /**
    * Split this Interval into smaller Intervals, each of the specified length.
-   * Left over time is grouped into a smaller interval
+   * Left over time is grouped into a smaller interval.
+   * Returns `[]` if this Interval is invalid or empty, or if the duration is invalid, non-positive, or non-finite.
    * @param {Duration|Object|number} duration - The length of each resulting interval.
    * @return {Array}
    */
   splitBy(duration) {
     const dur = Duration.fromDurationLike(duration);
+    const durMs = dur.as("milliseconds");
 
-    if (!this.isValid || this.isEmpty() || !dur.isValid || !(dur.as("milliseconds") > 0)) {
+    if (
+      !this.isValid ||
+      this.isEmpty() ||
+      !dur.isValid ||
+      !(durMs > 0) ||
+      !Number.isFinite(durMs)
+    ) {
       return [];
     }
+
+    const allNonNegative = Object.values(dur.values).every((v) => Number.isFinite(v) && v >= 0);
 
     let { s } = this,
       idx = 1,
@@ -611,8 +952,27 @@ export default class Interval {
 
     const results = [];
     while (+s < +this.e) {
-      const added = this.s.plus(dur.mapUnits((x) => x * idx));
-      if (!added.isValid || +added < +s) {
+      const scaled = dur.mapUnits((x) => x * idx);
+      const allScaledFinite = Object.values(scaled.values).every(Number.isFinite);
+      const added = allScaledFinite ? safePlus(this.s, scaled) : null;
+      if (!added || !added.isValid) {
+        if (allNonNegative) {
+          results.push(Interval.fromDateTimes(s, this.e));
+          break;
+        }
+        if (!allScaledFinite) {
+          return [];
+        }
+        const negOnly = scaled.mapUnits((x) => (x < 0 ? x : 0));
+        const negPart = safePlus(this.s, negOnly);
+        const upperLimit = MAX_DATE - Math.max(0, Math.round(this.s.o * MINUTE_MS));
+        if (negPart && negPart.isValid && +this.s + durMs * idx >= Math.min(upperLimit, +this.e)) {
+          results.push(Interval.fromDateTimes(s, this.e));
+          break;
+        }
+        return [];
+      }
+      if (+added < +s) {
         return [];
       }
       if (+added === +s) {
@@ -635,6 +995,7 @@ export default class Interval {
 
   /**
    * Split this Interval into the specified number of smaller intervals.
+   * Returns `[]` if this Interval is invalid or empty, or if `numberOfParts` is not a positive safe integer.
    * @param {number} numberOfParts - The number of Intervals to divide the Interval into.
    * @return {Array}
    */
@@ -667,7 +1028,8 @@ export default class Interval {
   }
 
   /**
-   * Return whether this Interval overlaps with the specified Interval
+   * Return whether this Interval overlaps with the specified Interval.
+   * Intervals are half-open `[start, end)`, so empty intervals never overlap and abutting intervals do not overlap.
    * @param {Interval} other
    * @return {boolean}
    */

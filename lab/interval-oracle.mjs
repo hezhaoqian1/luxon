@@ -432,61 +432,123 @@ function toTemporalZoneId(luxonZoneName) {
   return luxonZoneName;
 }
 
+const ORACLE_DAY_MS = 86_400_000;
+const ORACLE_MAX_DATE_MS = 8_640_000_000_000_000;
+const CALENDAR_TRANSITION_PROBE_MS = 3 * ORACLE_DAY_MS;
+
 function refCountWithTemporal(iv, unit, { firstDay = 1 } = {}) {
   if (!iv.isValid) return NaN;
   const sMs = iv.start.toMillis();
   const eMs = iv.end.toMillis();
   if (sMs === eMs) return 0;
 
+  const firstTs = Math.floor(sMs);
+  const lastTs = Math.max(firstTs, Math.ceil(eMs) - 1);
+
+  if (unit === "milliseconds") return lastTs - firstTs + 1;
+  if (unit === "seconds") return Math.floor(lastTs / 1000) - Math.floor(firstTs / 1000) + 1;
+
   const zId = toTemporalZoneId(iv.start.zoneName);
-  const zFirst = Temporal.Instant.fromEpochMilliseconds(sMs).toZonedDateTimeISO(zId);
-  const zLast = Temporal.Instant.fromEpochMilliseconds(eMs - 1).toZonedDateTimeISO(zId);
+  const zFirst = Temporal.Instant.fromEpochMilliseconds(firstTs).toZonedDateTimeISO(zId);
+  const zLast = Temporal.Instant.fromEpochMilliseconds(lastTs).toZonedDateTimeISO(zId);
+
+  if (unit === "hours" || unit === "minutes") {
+    const unitMs = unit === "hours" ? 3_600_000 : 60_000;
+    let total = 0;
+    let segStart = firstTs;
+    let segOffsetMs = zFirst.offsetNanoseconds / 1_000_000;
+    let cur = zFirst;
+    while (true) {
+      const tr = cur.getTimeZoneTransition("next");
+      if (!tr || tr.epochMilliseconds > lastTs) break;
+      const segEnd = tr.epochMilliseconds - 1;
+      total +=
+        Math.floor((segEnd + segOffsetMs) / unitMs) -
+        Math.floor((segStart + segOffsetMs) / unitMs) +
+        1;
+      segStart = tr.epochMilliseconds;
+      segOffsetMs = tr.offsetNanoseconds / 1_000_000;
+      cur = tr;
+    }
+    total +=
+      Math.floor((lastTs + segOffsetMs) / unitMs) -
+      Math.floor((segStart + segOffsetMs) / unitMs) +
+      1;
+    return total;
+  }
+
+  // Calendar units (days/weeks/months/quarters/years): compute exact [minDate, maxDate]
+  // hull of local dates touched across [firstTs, lastTs], probing transitions near both ends
+  // (max IANA offset swing <= 26h < 3 days) so 00:01 AM fall-backs and 24h dateline rollbacks
+  // are captured monotonically (A ⊂ B => [minDate(A), maxDate(A)] ⊆ [minDate(B), maxDate(B)]).
+  let minDate = zFirst.toPlainDate();
+  let maxDate = zLast.toPlainDate();
+  if (Temporal.PlainDate.compare(maxDate, minDate) < 0) {
+    [minDate, maxDate] = [maxDate, minDate];
+  }
+
+  const updateDateBounds = (z) => {
+    const pd = z.toPlainDate();
+    if (Temporal.PlainDate.compare(pd, minDate) < 0) minDate = pd;
+    if (Temporal.PlainDate.compare(pd, maxDate) > 0) maxDate = pd;
+  };
+
+  const fwdLimit = Math.min(lastTs, firstTs + CALENDAR_TRANSITION_PROBE_MS);
+  let curFwd = zFirst;
+  while (true) {
+    const tr = curFwd.getTimeZoneTransition("next");
+    if (!tr || tr.epochMilliseconds > fwdLimit) break;
+    updateDateBounds(tr);
+    if (tr.epochMilliseconds - 1 >= firstTs) {
+      updateDateBounds(
+        Temporal.Instant.fromEpochMilliseconds(tr.epochMilliseconds - 1).toZonedDateTimeISO(zId)
+      );
+    }
+    curFwd = tr;
+  }
+
+  const bwdLimit = Math.max(firstTs, lastTs - CALENDAR_TRANSITION_PROBE_MS);
+  let curBwd =
+    lastTs < ORACLE_MAX_DATE_MS
+      ? Temporal.Instant.fromEpochMilliseconds(lastTs + 1).toZonedDateTimeISO(zId)
+      : zLast;
+  if (lastTs === ORACLE_MAX_DATE_MS && lastTs - 1 >= firstTs) {
+    updateDateBounds(Temporal.Instant.fromEpochMilliseconds(lastTs - 1).toZonedDateTimeISO(zId));
+  }
+  while (true) {
+    const tr = curBwd.getTimeZoneTransition("previous");
+    if (!tr || tr.epochMilliseconds <= bwdLimit) break;
+    if (tr.epochMilliseconds <= lastTs) {
+      updateDateBounds(tr);
+      if (tr.epochMilliseconds - 1 >= firstTs) {
+        updateDateBounds(
+          Temporal.Instant.fromEpochMilliseconds(tr.epochMilliseconds - 1).toZonedDateTimeISO(zId)
+        );
+      }
+    }
+    curBwd = tr;
+  }
 
   switch (unit) {
     case "years":
-      return zLast.year - zFirst.year + 1;
+      return maxDate.year - minDate.year + 1;
     case "quarters": {
-      const q1 = zFirst.year * 4 + Math.floor((zFirst.month - 1) / 3);
-      const q2 = zLast.year * 4 + Math.floor((zLast.month - 1) / 3);
+      const q1 = minDate.year * 4 + Math.floor((minDate.month - 1) / 3);
+      const q2 = maxDate.year * 4 + Math.floor((maxDate.month - 1) / 3);
       return q2 - q1 + 1;
     }
     case "months": {
-      const m1 = zFirst.year * 12 + (zFirst.month - 1);
-      const m2 = zLast.year * 12 + (zLast.month - 1);
+      const m1 = minDate.year * 12 + (minDate.month - 1);
+      const m2 = maxDate.year * 12 + (maxDate.month - 1);
       return m2 - m1 + 1;
     }
     case "weeks": {
-      const d1 = zFirst.toPlainDate();
-      const d2 = zLast.toPlainDate();
-      const w1 = d1.subtract({ days: (d1.dayOfWeek - firstDay + 7) % 7 });
-      const w2 = d2.subtract({ days: (d2.dayOfWeek - firstDay + 7) % 7 });
+      const w1 = minDate.subtract({ days: (minDate.dayOfWeek - firstDay + 7) % 7 });
+      const w2 = maxDate.subtract({ days: (maxDate.dayOfWeek - firstDay + 7) % 7 });
       return Math.round(w2.since(w1, { largestUnit: "days" }).days / 7) + 1;
     }
-    case "days": {
-      const d1 = zFirst.toPlainDate();
-      const d2 = zLast.toPlainDate();
-      return d2.since(d1, { largestUnit: "days" }).days + 1;
-    }
-    case "hours": {
-      if (eMs - sMs <= 60 * 86400_000) {
-        const slots = new Set();
-        let cur = sMs;
-        while (cur < eMs) {
-          const z = Temporal.Instant.fromEpochMilliseconds(cur).toZonedDateTimeISO(zId);
-          slots.add(`${z.year}-${z.month}-${z.day}T${z.hour}[${z.offset}]`);
-          cur = Math.floor(cur / 1800_000) * 1800_000 + 1800_000;
-        }
-        slots.add(`${zLast.year}-${zLast.month}-${zLast.day}T${zLast.hour}[${zLast.offset}]`);
-        return slots.size;
-      }
-      return Math.floor((eMs - 1) / 3600_000) - Math.floor(sMs / 3600_000) + 1;
-    }
-    case "minutes":
-      return Math.floor((eMs - 1) / 60_000) - Math.floor(sMs / 60_000) + 1;
-    case "seconds":
-      return Math.floor((eMs - 1) / 1000) - Math.floor(sMs / 1000) + 1;
-    case "milliseconds":
-      return eMs - sMs;
+    case "days":
+      return maxDate.since(minDate, { largestUnit: "days" }).days + 1;
     default:
       throw new Error(`Unsupported unit: ${unit}`);
   }
@@ -497,34 +559,16 @@ function intervalInvolvesOffsetTransitionOrFold(iv) {
   const sMs = iv.start.toMillis();
   const eMs = iv.end.toMillis();
   if (eMs <= sMs) return false;
+  const firstTs = Math.floor(sMs);
+  const lastTs = Math.max(firstTs, Math.ceil(eMs) - 1);
   const zId = toTemporalZoneId(iv.start.zoneName);
-  const firstOff =
-    Temporal.Instant.fromEpochMilliseconds(sMs).toZonedDateTimeISO(zId).offsetNanoseconds;
-  const lastOff = Temporal.Instant.fromEpochMilliseconds(eMs - 1).toZonedDateTimeISO(
-    zId
-  ).offsetNanoseconds;
-  if (firstOff !== lastOff) return true;
-  // Also cover spans wholly inside a DST fold or adjacent to a 1h/2h offset shift
-  for (const probeMs of [sMs - 3600_000, sMs - 2 * 3600_000, eMs + 3600_000, eMs + 2 * 3600_000]) {
-    if (
-      Temporal.Instant.fromEpochMilliseconds(probeMs).toZonedDateTimeISO(zId).offsetNanoseconds !==
-      firstOff
-    ) {
-      return true;
-    }
-  }
-  if (eMs - sMs <= 60 * 86400_000) {
-    let cur = sMs;
-    while (cur < eMs) {
-      if (
-        Temporal.Instant.fromEpochMilliseconds(cur).toZonedDateTimeISO(zId).offsetNanoseconds !==
-        firstOff
-      ) {
-        return true;
-      }
-      cur = Math.floor(cur / 1800_000) * 1800_000 + 1800_000;
-    }
-  }
+  const zFirst = Temporal.Instant.fromEpochMilliseconds(firstTs).toZonedDateTimeISO(zId);
+  const zLast = Temporal.Instant.fromEpochMilliseconds(lastTs).toZonedDateTimeISO(zId);
+  if (zFirst.offsetNanoseconds !== zLast.offsetNanoseconds) return true;
+  const nextTr = zFirst.getTimeZoneTransition("next");
+  if (nextTr && nextTr.epochMilliseconds <= lastTs + 2 * 3_600_000) return true;
+  const prevTr = zFirst.getTimeZoneTransition("previous");
+  if (prevTr && prevTr.epochMilliseconds >= firstTs - 2 * 3_600_000) return true;
   return false;
 }
 
@@ -1840,6 +1884,79 @@ function runSuitePartitioning({ DateTime, Duration, Interval, collector, rng, tr
       dur: { hours: 1 },
       expectEmpty: true,
     },
+    // MAX_DATE positive overflow clamping & mixed/Infinity/NaN guards (Audit Commit B / Bug #4c)
+    {
+      name: "max_date_10d_by_3d",
+      iv: Interval.fromDateTimes(
+        DateTime.fromMillis(ORACLE_MAX_DATE_MS - 10 * ORACLE_DAY_MS, { zone: "UTC" }),
+        DateTime.fromMillis(ORACLE_MAX_DATE_MS, { zone: "UTC" })
+      ),
+      dur: { days: 3 },
+      expectNonEmpty: true,
+      allowPositiveOverflowClamp: true,
+    },
+    {
+      name: "max_date_36h_by_1d",
+      iv: Interval.fromDateTimes(
+        DateTime.fromMillis(ORACLE_MAX_DATE_MS - 36 * 3_600_000, { zone: "UTC" }),
+        DateTime.fromMillis(ORACLE_MAX_DATE_MS, { zone: "UTC" })
+      ),
+      dur: { days: 1 },
+      expectNonEmpty: true,
+      allowPositiveOverflowClamp: true,
+    },
+    {
+      name: "huge_positive_years_500k",
+      iv: Interval.fromDateTimes(DateTime.utc(2024, 1, 1), DateTime.utc(2024, 1, 2)),
+      dur: { years: 500_000 },
+      expectNonEmpty: true,
+      allowPositiveOverflowClamp: true,
+    },
+    {
+      name: "huge_positive_ms_1e308",
+      iv: Interval.fromDateTimes(DateTime.utc(2024, 1, 1), DateTime.utc(2024, 1, 2)),
+      dur: { milliseconds: 1e308 },
+      expectNonEmpty: true,
+      allowPositiveOverflowClamp: true,
+    },
+    {
+      name: "max_date_mixed_positive_overflow",
+      iv: Interval.fromDateTimes(
+        DateTime.fromMillis(ORACLE_MAX_DATE_MS - 10 * ORACLE_DAY_MS, { zone: "UTC" }),
+        DateTime.fromMillis(ORACLE_MAX_DATE_MS, { zone: "UTC" })
+      ),
+      dur: { days: 15, hours: -12 },
+      expectNonEmpty: true,
+      allowPositiveOverflowClamp: true,
+    },
+    {
+      name: "huge_mixed_positive_overflow",
+      iv: Interval.fromDateTimes(DateTime.utc(2024, 1, 1), DateTime.utc(2024, 1, 2)),
+      dur: { years: 500_000, days: -1 },
+      expectNonEmpty: true,
+      allowPositiveOverflowClamp: true,
+    },
+    {
+      name: "min_date_mixed_negative_overflow",
+      iv: Interval.fromDateTimes(
+        DateTime.fromMillis(-ORACLE_MAX_DATE_MS, { zone: "UTC" }),
+        DateTime.fromMillis(-ORACLE_MAX_DATE_MS + 10 * ORACLE_DAY_MS, { zone: "UTC" })
+      ),
+      dur: { years: -1_000_000, days: 365_000_001 },
+      expectEmpty: true,
+    },
+    {
+      name: "overflowed_infinity_duration",
+      iv: base,
+      dur: Duration.fromObject({ milliseconds: 1e308 }).plus({ milliseconds: 1e308 }),
+      expectEmpty: true,
+    },
+    {
+      name: "overflowed_years_1e308_duration",
+      iv: base,
+      dur: Duration.fromObject({ years: 1e308 }),
+      expectEmpty: true,
+    },
   ];
 
   for (let i = 0; i < Math.floor(trials / 2); i++) {
@@ -1928,6 +2045,14 @@ function runSuitePartitioning({ DateTime, Duration, Interval, collector, rng, tr
             "Interval#splitBy({ days: 1 }) aborts and returns [] across 24h dateline-skip days",
           example: { case: tc.name, iv: fmtInterval(tc.iv), dur: tc.dur },
         });
+      } else if (tc.allowPositiveOverflowClamp) {
+        collector.record("splitBy_aborts_on_max_date_overflow", {
+          severity: "P1",
+          method: "Interval#splitBy",
+          summary:
+            "Interval#splitBy aborts and returns [] instead of clamping final chunk to interval.end on positive MAX_DATE overflow",
+          example: { case: tc.name, iv: fmtInterval(tc.iv), dur: tc.dur },
+        });
       } else {
         collector.record("splitBy_unexpected_empty", {
           severity: "P0",
@@ -1942,13 +2067,20 @@ function runSuitePartitioning({ DateTime, Duration, Interval, collector, rng, tr
     verifyPartitionInvariants(collector, "splitBy", tc.iv, chunks, { context: tc.name });
 
     // Independent boundary verification: build deduplicated strictly-increasing cutpoints
-    // from start.plus(dur * k) so 24h dateline skips (where nextMs === prevMs) coalesce cleanly.
+    // from start.plus(dur * k) so 24h dateline skips (where nextMs === prevMs) coalesce cleanly
+    // and positive MAX_DATE overflow clamps cleanly to endMs.
     const durObj = Duration.fromDurationLike(tc.dur);
     const endMs = tc.iv.end.toMillis();
     const expectedPts = [tc.iv.start.toMillis()];
     for (let stepIdx = 1; expectedPts[expectedPts.length - 1] < endMs; stepIdx++) {
       const candidate = tc.iv.start.plus(durObj.mapUnits((x) => x * stepIdx));
-      if (!candidate.isValid || stepIdx > chunks.length + 10) break;
+      if (!candidate.isValid) {
+        if (tc.allowPositiveOverflowClamp) {
+          expectedPts.push(endMs);
+        }
+        break;
+      }
+      if (stepIdx > chunks.length + 10) break;
       const candMs = candidate.toMillis();
       const prevMs = expectedPts[expectedPts.length - 1];
       if (candMs === prevMs) continue; // deduplicate identical instant across 24h dateline skip
@@ -1972,6 +2104,39 @@ function runSuitePartitioning({ DateTime, Duration, Interval, collector, rng, tr
         },
       });
     }
+  }
+
+  // Non-finite duration inputs to splitBy must throw InvalidArgumentError cleanly (never hang)
+  for (const [label, badDur] of [
+    ["pos_inf", Infinity],
+    ["neg_inf", -Infinity],
+    ["nan", NaN],
+    ["obj_pos_inf", { hours: Infinity }],
+    ["obj_neg_inf", { hours: -Infinity }],
+    ["obj_nan", { hours: NaN }],
+  ]) {
+    collector.check(S);
+    let threw = false;
+    try {
+      const res = base.splitBy(badDur);
+      collector.record("splitBy_nonfinite_did_not_throw", {
+        severity: "P1",
+        method: "Interval#splitBy",
+        summary: "Interval#splitBy failed to reject non-finite duration argument",
+        example: { case: label, resultCount: res.length },
+      });
+    } catch (err) {
+      threw = true;
+      if (!(err instanceof Error) || !/Invalid unit value/.test(err.message)) {
+        collector.record("splitBy_nonfinite_unexpected_error", {
+          severity: "P1",
+          method: "Interval#splitBy",
+          summary: "Interval#splitBy threw unexpected error for non-finite duration",
+          example: { case: label, error: `${err.constructor?.name}: ${err.message}` },
+        });
+      }
+    }
+    if (!threw) continue;
   }
 
   // 3C. divideEqually
@@ -2219,6 +2384,92 @@ function runSuiteCount({ DateTime, Interval, collector, rng, trials }) {
       ),
     },
     {
+      name: "moncton_1995_0001_5m_backward_day",
+      iv: Interval.fromDateTimes(
+        DateTime.fromISO("1995-10-29T00:00:30-03:00", { zone: "America/Moncton" }),
+        DateTime.fromISO("1995-10-29T00:00:30-03:00", { zone: "America/Moncton" }).plus({
+          minutes: 5,
+        })
+      ),
+    },
+    {
+      name: "moncton_1995_0001_65m_superset",
+      iv: Interval.fromDateTimes(
+        DateTime.fromISO("1995-10-29T00:00:30-03:00", { zone: "America/Moncton" }),
+        DateTime.fromISO("1995-10-29T00:00:30-03:00", { zone: "America/Moncton" }).plus({
+          minutes: 65,
+        })
+      ),
+    },
+    {
+      name: "moncton_1995_0001_oct28_wrapper",
+      iv: Interval.fromDateTimes(
+        DateTime.fromISO("1995-10-28T23:30:00-03:00", { zone: "America/Moncton" }),
+        DateTime.fromISO("1995-10-28T23:30:00-04:00", { zone: "America/Moncton" })
+      ),
+    },
+    {
+      name: "st_johns_1988_0001_5m_2h_fallback",
+      iv: Interval.fromDateTimes(
+        DateTime.fromISO("1988-10-30T00:00:30-01:30", { zone: "America/St_Johns" }),
+        DateTime.fromISO("1988-10-30T00:00:30-01:30", { zone: "America/St_Johns" }).plus({
+          minutes: 5,
+        })
+      ),
+    },
+    {
+      name: "st_johns_1988_0001_125m_superset",
+      iv: Interval.fromDateTimes(
+        DateTime.fromISO("1988-10-30T00:00:30-01:30", { zone: "America/St_Johns" }),
+        DateTime.fromISO("1988-10-30T00:00:30-01:30", { zone: "America/St_Johns" }).plus({
+          minutes: 125,
+        })
+      ),
+    },
+    {
+      name: "st_johns_2009_0001_month_5m",
+      iv: Interval.fromDateTimes(
+        DateTime.fromISO("2009-11-01T00:00:30-02:30", { zone: "America/St_Johns" }),
+        DateTime.fromISO("2009-11-01T00:00:30-02:30", { zone: "America/St_Johns" }).plus({
+          minutes: 5,
+        })
+      ),
+    },
+    {
+      name: "st_johns_2009_0001_month_65m",
+      iv: Interval.fromDateTimes(
+        DateTime.fromISO("2009-11-01T00:00:30-02:30", { zone: "America/St_Johns" }),
+        DateTime.fromISO("2009-11-01T00:00:30-02:30", { zone: "America/St_Johns" }).plus({
+          minutes: 65,
+        })
+      ),
+    },
+    {
+      name: "anchorage_1867_dateline_1h",
+      iv: Interval.fromDateTimes(
+        DateTime.fromMillis(Date.UTC(1867, 9, 19, 0, 1, 37), { zone: "America/Anchorage" }),
+        DateTime.fromMillis(Date.UTC(1867, 9, 19, 0, 1, 37), { zone: "America/Anchorage" }).plus({
+          hours: 1,
+        })
+      ),
+    },
+    {
+      name: "anchorage_1867_dateline_25h",
+      iv: Interval.fromDateTimes(
+        DateTime.fromMillis(Date.UTC(1867, 9, 19, 0, 1, 37), { zone: "America/Anchorage" }),
+        DateTime.fromMillis(Date.UTC(1867, 9, 19, 0, 1, 37), { zone: "America/Anchorage" }).plus({
+          hours: 25,
+        })
+      ),
+    },
+    {
+      name: "havana_2020_midnight_fold_cross",
+      iv: Interval.fromDateTimes(
+        DateTime.fromISO("2020-10-31T23:55:00-04:00", { zone: "America/Havana" }),
+        DateTime.fromISO("2020-11-01T00:05:00-05:00", { zone: "America/Havana" })
+      ),
+    },
+    {
       name: "apia_2011_skipped_dec30",
       iv: Interval.fromDateTimes(
         DateTime.fromISO("2011-12-29T12:00:00-10:00", { zone: "Pacific/Apia" }),
@@ -2372,7 +2623,7 @@ function runSuiteCount({ DateTime, Interval, collector, rng, trials }) {
     }
   }
 
-  // 4B. useLocaleWeeks across custom firstDay 1..7 + DST
+  // 4B. useLocaleWeeks across custom firstDay 1..7 + DST & backward date-rollovers
   for (let firstDay = 1; firstDay <= 7; firstDay++) {
     for (const z of [
       "UTC",
@@ -2399,11 +2650,52 @@ function runSuiteCount({ DateTime, Interval, collector, rng, trials }) {
       }
     }
   }
+  for (const [label, sBase, dur, firstDays] of [
+    [
+      "st_johns_2009_0001_5m",
+      DateTime.fromISO("2009-11-01T00:00:30-02:30", { zone: "America/St_Johns", locale: "en-US" }),
+      { minutes: 5 },
+      [1, 7],
+    ],
+    [
+      "st_johns_2009_0001_65m",
+      DateTime.fromISO("2009-11-01T00:00:30-02:30", { zone: "America/St_Johns", locale: "en-US" }),
+      { minutes: 65 },
+      [1, 7],
+    ],
+    [
+      "anchorage_1867_1h",
+      DateTime.fromMillis(Date.UTC(1867, 9, 19, 0, 1, 37), {
+        zone: "America/Anchorage",
+        locale: "en-US",
+      }),
+      { hours: 1 },
+      [1, 6],
+    ],
+  ]) {
+    for (const firstDay of firstDays) {
+      collector.check(S);
+      const s = sBase.reconfigure({ weekSettings: { firstDay, minimalDays: 4, weekend: [6, 7] } });
+      const iv = Interval.fromDateTimes(s, s.plus(dur));
+      const lux = iv.count("weeks", { useLocaleWeeks: true });
+      const ref = refCountWithTemporal(iv, "weeks", { firstDay });
+      if (lux !== ref) {
+        collector.record("count_useLocaleWeeks_backward_jump_mismatch", {
+          severity: "P1",
+          method: "Interval#count",
+          summary:
+            "Interval#count('weeks', { useLocaleWeeks: true }) disagrees with Temporal across backward date rollover",
+          example: { case: label, firstDay, iv: fmtInterval(iv), luxon: lux, ref },
+        });
+      }
+    }
+  }
 
-  // 4C. Monotonicity invariant: A ⊂ B => count(A) <= count(B)
+  // 4C. Monotonicity invariant: A ⊂ B => count(A) <= count(B) (hours + calendar units on backward rollovers)
   const monotonicityPairs = [
     {
       name: "lord_howe_spring_subset_exceeds_superset",
+      units: ["hours"],
       inner: Interval.fromDateTimes(
         DateTime.fromISO("2023-10-01T01:30:00+10:30", { zone: "Australia/Lord_Howe" }),
         DateTime.fromISO("2023-10-01T02:45:00+11:00", { zone: "Australia/Lord_Howe" })
@@ -2415,6 +2707,7 @@ function runSuiteCount({ DateTime, Interval, collector, rng, trials }) {
     },
     {
       name: "ny_fall_second_1am_30m_overcount",
+      units: ["hours"],
       inner: Interval.fromDateTimes(
         DateTime.fromISO("2024-11-03T01:30:00-05:00", { zone: "America/New_York" }),
         DateTime.fromISO("2024-11-03T02:00:00-05:00", { zone: "America/New_York" })
@@ -2424,42 +2717,279 @@ function runSuiteCount({ DateTime, Interval, collector, rng, trials }) {
         DateTime.fromISO("2024-11-03T02:00:00-05:00", { zone: "America/New_York" })
       ),
     },
+    {
+      name: "moncton_1995_0001_5m_vs_65m",
+      units: ["days", "weeks", "months", "quarters", "years", "hours"],
+      inner: Interval.fromDateTimes(
+        DateTime.fromISO("1995-10-29T00:00:30-03:00", { zone: "America/Moncton" }),
+        DateTime.fromISO("1995-10-29T00:00:30-03:00", { zone: "America/Moncton" }).plus({
+          minutes: 5,
+        })
+      ),
+      outer: Interval.fromDateTimes(
+        DateTime.fromISO("1995-10-29T00:00:30-03:00", { zone: "America/Moncton" }),
+        DateTime.fromISO("1995-10-29T00:00:30-03:00", { zone: "America/Moncton" }).plus({
+          minutes: 65,
+        })
+      ),
+    },
+    {
+      name: "st_johns_1988_0001_5m_vs_125m",
+      units: ["days", "weeks", "months", "quarters", "years", "hours"],
+      inner: Interval.fromDateTimes(
+        DateTime.fromISO("1988-10-30T00:00:30-01:30", { zone: "America/St_Johns" }),
+        DateTime.fromISO("1988-10-30T00:00:30-01:30", { zone: "America/St_Johns" }).plus({
+          minutes: 5,
+        })
+      ),
+      outer: Interval.fromDateTimes(
+        DateTime.fromISO("1988-10-30T00:00:30-01:30", { zone: "America/St_Johns" }),
+        DateTime.fromISO("1988-10-30T00:00:30-01:30", { zone: "America/St_Johns" }).plus({
+          minutes: 125,
+        })
+      ),
+    },
+    {
+      name: "st_johns_2009_0001_month_5m_vs_65m",
+      units: ["days", "weeks", "months", "quarters", "years", "hours"],
+      inner: Interval.fromDateTimes(
+        DateTime.fromISO("2009-11-01T00:00:30-02:30", { zone: "America/St_Johns" }),
+        DateTime.fromISO("2009-11-01T00:00:30-02:30", { zone: "America/St_Johns" }).plus({
+          minutes: 5,
+        })
+      ),
+      outer: Interval.fromDateTimes(
+        DateTime.fromISO("2009-11-01T00:00:30-02:30", { zone: "America/St_Johns" }),
+        DateTime.fromISO("2009-11-01T00:00:30-02:30", { zone: "America/St_Johns" }).plus({
+          minutes: 65,
+        })
+      ),
+    },
+    {
+      name: "anchorage_1867_1h_vs_25h",
+      units: ["days", "weeks", "months", "quarters", "years", "hours"],
+      inner: Interval.fromDateTimes(
+        DateTime.fromMillis(Date.UTC(1867, 9, 19, 0, 1, 37), { zone: "America/Anchorage" }),
+        DateTime.fromMillis(Date.UTC(1867, 9, 19, 0, 1, 37), { zone: "America/Anchorage" }).plus({
+          hours: 1,
+        })
+      ),
+      outer: Interval.fromDateTimes(
+        DateTime.fromMillis(Date.UTC(1867, 9, 19, 0, 1, 37), { zone: "America/Anchorage" }),
+        DateTime.fromMillis(Date.UTC(1867, 9, 19, 0, 1, 37), { zone: "America/Anchorage" }).plus({
+          hours: 25,
+        })
+      ),
+    },
   ];
 
   for (const mp of monotonicityPairs) {
-    collector.check(S, 2);
-    const cIn = mp.inner.count("hours");
-    const cOut = mp.outer.count("hours");
-    if (cIn > cOut) {
-      collector.record("count_hours_violates_monotonicity", {
-        severity: "P0",
-        method: "Interval#count",
-        summary:
-          "Interval#count('hours') violates subset monotonicity (A ⊂ B yet count(A) > count(B))",
-        example: {
-          case: mp.name,
-          inner: fmtInterval(mp.inner),
-          outer: fmtInterval(mp.outer),
-          innerCount: cIn,
-          outerCount: cOut,
-        },
-      });
+    for (const unit of mp.units) {
+      collector.check(S, 3);
+      const cIn = mp.inner.count(unit);
+      const cOut = mp.outer.count(unit);
+      const refIn = refCountWithTemporal(mp.inner, unit);
+      const refOut = refCountWithTemporal(mp.outer, unit);
+      if (cIn > cOut) {
+        collector.record(`count_${unit}_violates_monotonicity`, {
+          severity: "P0",
+          method: "Interval#count",
+          summary: `Interval#count('${unit}') violates subset monotonicity (A ⊂ B yet count(A) > count(B))`,
+          example: {
+            case: mp.name,
+            unit,
+            inner: fmtInterval(mp.inner),
+            outer: fmtInterval(mp.outer),
+            innerCount: cIn,
+            outerCount: cOut,
+            refInner: refIn,
+            refOuter: refOut,
+          },
+        });
+      }
+      if (cIn !== refIn) {
+        collector.record(
+          unit === "hours" ? "count_hours_dst_fold_mismatch" : `count_${unit}_mismatch`,
+          {
+            severity: unit === "hours" ? "P1" : "P0",
+            method: "Interval#count",
+            summary: `Interval#count('${unit}') disagrees with independent Temporal reference on subset`,
+            example: {
+              case: mp.name,
+              unit,
+              iv: fmtInterval(mp.inner),
+              luxon: cIn,
+              ref: refIn,
+            },
+          }
+        );
+      }
+      if (cOut !== refOut) {
+        collector.record(
+          unit === "hours" ? "count_hours_dst_fold_mismatch" : `count_${unit}_mismatch`,
+          {
+            severity: unit === "hours" ? "P1" : "P0",
+            method: "Interval#count",
+            summary: `Interval#count('${unit}') disagrees with independent Temporal reference on superset`,
+            example: {
+              case: mp.name,
+              unit,
+              iv: fmtInterval(mp.outer),
+              luxon: cOut,
+              ref: refOut,
+            },
+          }
+        );
+      }
     }
-    const refIn = refCountWithTemporal(mp.inner, "hours");
-    if (cIn !== refIn) {
-      collector.record("count_hours_dst_fold_mismatch", {
-        severity: "P1",
-        method: "Interval#count",
-        summary: "Interval#count('hours') miscounts across DST fall-back fold",
-        example: {
-          case: mp.name,
-          unit: "hours",
-          iv: fmtInterval(mp.inner),
-          lengthHours: mp.inner.length("hours"),
-          luxon: cIn,
-          refDistinctHourSlots: refIn,
-        },
-      });
+  }
+
+  // 4D. Multi-Century, Southern Hemisphere, Far-Future Horizon, and 1840 LMT Monotonicity
+  //     (Audit Commit B / Bug #2a: zero 200-year cutoff cliff; exact delta parity vs Temporal)
+  const YEAR365_MS = 365 * ORACLE_DAY_MS;
+  const HOUR_MS = 3_600_000;
+  const longSpanChains = [
+    {
+      name: "lord_howe_199y_to_600y",
+      zone: "Australia/Lord_Howe",
+      startIso: "2090-06-15T12:00:00",
+      units: ["hours", "minutes"],
+      spanOffsetsMs: [
+        199 * YEAR365_MS,
+        200 * YEAR365_MS,
+        200 * YEAR365_MS + HOUR_MS,
+        201 * YEAR365_MS,
+        600 * YEAR365_MS,
+      ],
+    },
+    {
+      name: "lord_howe_historical_lmt_subminute",
+      zone: "Australia/Lord_Howe",
+      startIso: "1824-06-15T12:00:00",
+      units: ["hours", "minutes"],
+      endIsos: ["1845-06-15T12:00:00", "1900-06-15T12:00:00", "2105-06-15T12:00:30"],
+    },
+    {
+      name: "chatham_199y_to_600y",
+      zone: "Pacific/Chatham",
+      startIso: "2090-06-15T12:00:00",
+      units: ["hours"],
+      spanOffsetsMs: [
+        199 * YEAR365_MS,
+        200 * YEAR365_MS,
+        200 * YEAR365_MS + HOUR_MS,
+        201 * YEAR365_MS,
+        600 * YEAR365_MS,
+      ],
+    },
+    {
+      name: "casablanca_far_future_ramadan_horizon",
+      zone: "Africa/Casablanca",
+      startIso: "2045-06-15T12:00:00",
+      units: ["hours"],
+      endIsos: [
+        "2050-06-15T12:00:00",
+        "2085-06-15T12:00:00",
+        "2087-06-15T12:00:00",
+        "2100-06-15T12:00:00",
+        "2400-06-15T12:00:00",
+      ],
+    },
+    {
+      name: "gaza_far_future_ramadan_horizon",
+      zone: "Asia/Gaza",
+      startIso: "2045-06-15T12:00:00",
+      units: ["hours"],
+      endIsos: [
+        "2050-06-15T12:00:00",
+        "2075-06-15T12:00:00",
+        "2100-06-15T12:00:00",
+        "2400-06-15T12:00:00",
+      ],
+    },
+    {
+      name: "ny_1840_lmt_historical_span",
+      zone: "America/New_York",
+      startIso: "1830-06-15T12:00:00",
+      units: ["hours"],
+      endIsos: ["1850-06-15T12:00:00", "2105-06-15T12:00:00"],
+    },
+    {
+      name: "ny_1839_to_2105_boundary",
+      zone: "America/New_York",
+      startIso: "1839-06-15T12:00:00",
+      units: ["hours"],
+      endIsos: ["1850-06-15T12:00:00", "2105-06-15T12:00:00"],
+    },
+    {
+      name: "london_1840_lmt_historical_span",
+      zone: "Europe/London",
+      startIso: "1830-06-15T12:00:00",
+      units: ["hours", "minutes"],
+      endIsos: ["1850-06-15T12:00:00"],
+    },
+    {
+      name: "london_1839_to_2105_boundary",
+      zone: "Europe/London",
+      startIso: "1839-06-15T12:00:00",
+      units: ["hours"],
+      endIsos: ["1850-06-15T12:00:00", "2105-06-15T12:00:00"],
+    },
+  ];
+
+  for (const chain of longSpanChains) {
+    const start = DateTime.fromISO(chain.startIso, { zone: chain.zone });
+    const ends = chain.spanOffsetsMs
+      ? chain.spanOffsetsMs.map((ms) =>
+          DateTime.fromMillis(start.toMillis() + ms, { zone: chain.zone })
+        )
+      : chain.endIsos.map((iso) => DateTime.fromISO(iso, { zone: chain.zone }));
+    const ivs = ends.map((e) => Interval.fromDateTimes(start, e));
+
+    for (const unit of chain.units) {
+      let prevLux = null;
+      let prevRef = null;
+      let prevIv = null;
+      for (const curIv of ivs) {
+        collector.check(S, 2);
+        const lux = curIv.count(unit);
+        const ref = refCountWithTemporal(curIv, unit);
+        if (lux !== ref) {
+          collector.record(`count_long_span_${unit}_mismatch`, {
+            severity: "P0",
+            method: "Interval#count",
+            summary: `Interval#count('${unit}') disagrees with exact Temporal segment sum on multi-century span`,
+            example: {
+              case: chain.name,
+              unit,
+              iv: fmtInterval(curIv),
+              luxon: lux,
+              ref,
+              delta: lux - ref,
+            },
+          });
+        }
+        if (prevLux !== null && lux < prevLux) {
+          collector.record(`count_long_span_${unit}_violates_monotonicity`, {
+            severity: "P0",
+            method: "Interval#count",
+            summary: `Interval#count('${unit}') drops non-monotonically when extending multi-century interval`,
+            example: {
+              case: chain.name,
+              unit,
+              shorterIv: fmtInterval(prevIv),
+              longerIv: fmtInterval(curIv),
+              shorterCount: prevLux,
+              longerCount: lux,
+              drop: lux - prevLux,
+              expectedDelta: ref - prevRef,
+            },
+          });
+        }
+        prevLux = lux;
+        prevRef = ref;
+        prevIv = curIv;
+      }
     }
   }
 }

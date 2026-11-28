@@ -2,6 +2,7 @@ import SystemZone from "./zones/systemZone.js";
 import IANAZone from "./zones/IANAZone.js";
 import Locale from "./impl/locale.js";
 import DateTime from "./datetime.js";
+import Interval from "./interval.js";
 
 import { normalizeZone } from "./impl/zoneUtil.js";
 import { validateWeekSettings } from "./impl/util.js";
@@ -175,6 +176,7 @@ export default class Settings {
     Locale.resetCache();
     IANAZone.resetCache();
     DateTime.resetCache();
+    Interval.resetCache();
     resetDigitRegexCache();
   }
 }

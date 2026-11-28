@@ -216,17 +216,30 @@ function adjustTime(inst, dur) {
         Math.trunc(dur.days) +
         Math.trunc(dur.weeks) * 7,
     },
-    millisToAdd = Duration.fromObject({
-      years: dur.years - Math.trunc(dur.years),
-      quarters: dur.quarters - Math.trunc(dur.quarters),
-      months: dur.months - Math.trunc(dur.months),
-      weeks: dur.weeks - Math.trunc(dur.weeks),
-      days: dur.days - Math.trunc(dur.days),
-      hours: dur.hours,
-      minutes: dur.minutes,
-      seconds: dur.seconds,
-      milliseconds: dur.milliseconds,
-    }).as("milliseconds"),
+    fractional = {},
+    fracYears = dur.years - Math.trunc(dur.years),
+    fracQuarters = dur.quarters - Math.trunc(dur.quarters),
+    fracMonths = dur.months - Math.trunc(dur.months),
+    fracWeeks = dur.weeks - Math.trunc(dur.weeks),
+    fracDays = dur.days - Math.trunc(dur.days);
+
+  if (fracYears !== 0) fractional.years = fracYears;
+  if (fracQuarters !== 0) fractional.quarters = fracQuarters;
+  if (fracMonths !== 0) fractional.months = fracMonths;
+  if (fracWeeks !== 0) fractional.weeks = fracWeeks;
+  if (fracDays !== 0) fractional.days = fracDays;
+  if (dur.hours !== 0) fractional.hours = dur.hours;
+  if (dur.minutes !== 0) fractional.minutes = dur.minutes;
+  if (dur.seconds !== 0) fractional.seconds = dur.seconds;
+  if (dur.milliseconds !== 0) fractional.milliseconds = dur.milliseconds;
+
+  const millisToAdd =
+      Object.keys(fractional).length === 0
+        ? 0
+        : Duration.fromObject(fractional, {
+            conversionAccuracy: dur.conversionAccuracy,
+            matrix: dur.matrix,
+          }).as("milliseconds"),
     localTS = objToLocalTS(c);
 
   let [ts, o, wasHole] = fixOffset(localTS, oPre, inst.zone);

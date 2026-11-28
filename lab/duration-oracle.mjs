@@ -126,23 +126,7 @@ export const DOCUMENTED_DURATION_SEMANTICS = Object.freeze({
  * below (ZERO catch-all exemptions). Once each batch lands, REMOVE its entries
  * from TRACKED_DURATION_BUGS so both default mode and `--strict` enforce zero regression.
  */
-export const TRACKED_DURATION_BUGS = Object.freeze({
-  // --- Duration-Batch-C: Invalid propagation, DateTime forwarding, API guards ---
-  datetime_plus_minus_drops_duration_conversionAccuracy: {
-    severity: "P1",
-    plannedBatch: "Duration-Batch-C",
-    method: "DateTime#plus/minus",
-    summary:
-      "DateTime#plus/minus drops dur.conversionAccuracy ('longterm') inside adjustTime() when converting fractional calendar units to ms.",
-  },
-  datetime_plus_minus_drops_duration_custom_matrix: {
-    severity: "P1",
-    plannedBatch: "Duration-Batch-C",
-    method: "DateTime#plus/minus",
-    summary:
-      "DateTime#plus/minus drops custom dur.matrix inside adjustTime() when converting fractional units to ms.",
-  },
-});
+export const TRACKED_DURATION_BUGS = Object.freeze({});
 
 export function lookupDurationPolicy(id) {
   if (DOCUMENTED_DURATION_SEMANTICS[id]) {

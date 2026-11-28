@@ -2584,7 +2584,7 @@ export default class DateTime {
    * @return {Duration}
    */
   diff(otherDateTime, unit = "milliseconds", opts = {}) {
-    if (!this.isValid || !otherDateTime.isValid) {
+    if (!this.isValid || !DateTime.isDateTime(otherDateTime) || !otherDateTime.isValid) {
       return Duration.invalid("created by diffing an invalid DateTime");
     }
 
@@ -2700,6 +2700,7 @@ export default class DateTime {
   equals(other) {
     return (
       this.isValid &&
+      DateTime.isDateTime(other) &&
       other.isValid &&
       this.valueOf() === other.valueOf() &&
       this.zone.equals(other.zone) &&

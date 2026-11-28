@@ -6,15 +6,20 @@ import IANAZone from "../zones/IANAZone.js";
 
 // todo - remap caching
 
-let intlLFCache = {};
+const MAX_INTL_CACHE_SIZE = 500;
+
+const intlLFCache = new Map();
 function getCachedLF(locString, opts = {}) {
   const key = JSON.stringify([locString, opts]);
-  let dtf = intlLFCache[key];
-  if (!dtf) {
-    dtf = new Intl.ListFormat(locString, opts);
-    intlLFCache[key] = dtf;
+  let lf = intlLFCache.get(key);
+  if (lf === undefined) {
+    lf = new Intl.ListFormat(locString, opts);
+    if (intlLFCache.size >= MAX_INTL_CACHE_SIZE) {
+      intlLFCache.clear();
+    }
+    intlLFCache.set(key, lf);
   }
-  return dtf;
+  return lf;
 }
 
 const intlDTCache = new Map();
@@ -41,11 +46,17 @@ function getCachedINF(locString, opts = {}) {
 
 const intlRelCache = new Map();
 function getCachedRTF(locString, opts = {}) {
-  const { base, ...cacheKeyOpts } = opts; // exclude `base` from the options
-  const key = JSON.stringify([locString, cacheKeyOpts]);
+  const rtfOpts = {};
+  if (opts.localeMatcher !== undefined) rtfOpts.localeMatcher = opts.localeMatcher;
+  if (opts.numeric !== undefined) rtfOpts.numeric = opts.numeric;
+  if (opts.style !== undefined) rtfOpts.style = opts.style;
+  const key = JSON.stringify([locString, rtfOpts]);
   let inf = intlRelCache.get(key);
   if (inf === undefined) {
-    inf = new Intl.RelativeTimeFormat(locString, opts);
+    inf = new Intl.RelativeTimeFormat(locString, rtfOpts);
+    if (intlRelCache.size >= MAX_INTL_CACHE_SIZE) {
+      intlRelCache.clear();
+    }
     intlRelCache.set(key, inf);
   }
   return inf;
@@ -96,6 +107,11 @@ function parseLocaleString(localeStr) {
   // b) if it does, use Intl to resolve everything
   // c) if Intl fails, try again without the -u
 
+  // private-use-only language tags (e.g. "x-u-nu-arab") have no BCP 47 -u- extension
+  if (/^x-/i.test(localeStr)) {
+    return [localeStr];
+  }
+
   // private subtags and unicode subtags have ordering requirements,
   // and we're not properly parsing this, so just strip out the
   // private ones if they exist.
@@ -124,7 +140,7 @@ function parseLocaleString(localeStr) {
   }
 }
 
-function hasUnicodeNuKey(localeStr) {
+function hasUnicodeKey(localeStr, targetKey) {
   if (!localeStr) {
     return false;
   }
@@ -160,7 +176,7 @@ function hasUnicodeNuKey(localeStr) {
     i++;
   }
   while (i < uEnd) {
-    if (subtags[i].length === 2 && subtags[i].toLowerCase() === "nu") {
+    if (subtags[i].length === 2 && subtags[i].toLowerCase() === targetKey) {
       return i + 1 < uEnd && subtags[i + 1].length > 2;
     }
     i++;
@@ -462,7 +478,8 @@ export default class Locale {
     outputCalendar,
     weekSettings,
     defaultToEN = false,
-    explicitNumberingSystem
+    explicitNumberingSystem,
+    explicitOutputCalendar
   ) {
     const specifiedLocale = locale || Settings.defaultLocale;
     // the system locale is useful for human-readable strings but annoying for parsing/formatting known formats
@@ -476,12 +493,14 @@ export default class Locale {
       outputCalendarR,
       weekSettingsR,
       specifiedLocale,
-      explicitNumberingSystem
+      explicitNumberingSystem,
+      explicitOutputCalendar
     );
   }
 
   static resetCache() {
     sysLocaleCache = null;
+    intlLFCache.clear();
     intlDTCache.clear();
     intlNumCache.clear();
     intlRelCache.clear();
@@ -499,7 +518,8 @@ export default class Locale {
     outputCalendar,
     weekSettings,
     specifiedLocale,
-    explicitNumberingSystem
+    explicitNumberingSystem,
+    explicitOutputCalendar
   ) {
     const [parsedLocale, parsedNumberingSystem, parsedOutputCalendar] = parseLocaleString(locale);
 
@@ -507,9 +527,13 @@ export default class Locale {
     this.numberingSystem = numbering || parsedNumberingSystem || null;
     this.explicitNumberingSystem =
       explicitNumberingSystem !== undefined
-        ? explicitNumberingSystem || hasUnicodeNuKey(parsedLocale)
-        : Boolean(numbering || hasUnicodeNuKey(parsedLocale));
+        ? explicitNumberingSystem || hasUnicodeKey(parsedLocale, "nu")
+        : Boolean(numbering || hasUnicodeKey(parsedLocale, "nu"));
     this.outputCalendar = outputCalendar || parsedOutputCalendar || null;
+    this.explicitOutputCalendar =
+      explicitOutputCalendar !== undefined
+        ? explicitOutputCalendar || hasUnicodeKey(parsedLocale, "ca")
+        : Boolean(outputCalendar || hasUnicodeKey(parsedLocale, "ca"));
     this.weekSettings = weekSettings;
     this.intl = intlConfigString(this.locale, this.numberingSystem, this.outputCalendar);
 
@@ -568,18 +592,29 @@ export default class Locale {
     if (!alts || Object.getOwnPropertyNames(alts).length === 0) {
       return this;
     } else {
+      const localeChanging = Boolean(alts.locale || (alts.defaultToEN && !this.specifiedLocale));
+      const keepNs = !localeChanging || this.explicitNumberingSystem;
+      const numberingSystem = alts.numberingSystem || (keepNs ? this.numberingSystem : null);
       const explicitNs = alts.numberingSystem
         ? true
-        : this.numberingSystem
+        : keepNs && this.numberingSystem
         ? this.explicitNumberingSystem
+        : undefined;
+      const keepCal = !localeChanging || this.explicitOutputCalendar;
+      const outputCalendar = alts.outputCalendar || (keepCal ? this.outputCalendar : null);
+      const explicitCal = alts.outputCalendar
+        ? true
+        : keepCal && this.outputCalendar
+        ? this.explicitOutputCalendar
         : undefined;
       return Locale.create(
         alts.locale || this.specifiedLocale,
-        alts.numberingSystem || this.numberingSystem,
-        alts.outputCalendar || this.outputCalendar,
+        numberingSystem,
+        outputCalendar,
         validateWeekSettings(alts.weekSettings) || this.weekSettings,
         alts.defaultToEN || false,
-        explicitNs
+        explicitNs,
+        explicitCal
       );
     }
   }

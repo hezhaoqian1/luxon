@@ -438,7 +438,7 @@ let dummyDateTimeCache = null;
 
 function getDummyDateTime() {
   if (!dummyDateTimeCache) {
-    dummyDateTimeCache = DateTime.fromMillis(1555555555555);
+    dummyDateTimeCache = DateTime.fromMillis(1555555555555, { zone: "utc", locale: "en-US" });
   }
 
   return dummyDateTimeCache;

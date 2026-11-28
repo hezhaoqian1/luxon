@@ -2775,7 +2775,10 @@ export default class DateTime {
         defaultToEN: true,
       });
 
-    if (!localeToUse.equals(formatParser.locale)) {
+    if (
+      !localeToUse.equals(formatParser.locale) ||
+      localeToUse.explicitNumberingSystem !== formatParser.locale.explicitNumberingSystem
+    ) {
       throw new InvalidArgumentError(
         `fromFormatParser called with a locale of ${localeToUse}, ` +
           `but the format parser was created for ${formatParser.locale}`

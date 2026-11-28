@@ -55,21 +55,34 @@ export function normalizeDigits(str) {
   }
 
   let value = "";
+  let script = null;
   for (let i = 0; i < str.length; i++) {
     const code = str.charCodeAt(i);
     if (code >= 48 && code <= 57) {
+      if (script !== null && script !== "latn") {
+        return null;
+      }
+      script = "latn";
       value += str[i];
       continue;
     }
 
     const hanidecIdx = hanidecChars.indexOf(str[i]);
     if (hanidecIdx !== -1) {
+      if (script !== null && script !== "hanidec") {
+        return null;
+      }
+      script = "hanidec";
       value += hanidecIdx;
     } else {
       let matched = false;
       for (const key in numberingSystemsUTF16) {
         const [min, max] = numberingSystemsUTF16[key];
         if (code >= min && code <= max) {
+          if (script !== null && script !== key) {
+            return null;
+          }
+          script = key;
           value += code - min;
           matched = true;
           break;
@@ -84,13 +97,14 @@ export function normalizeDigits(str) {
 }
 
 export function parseDigits(str) {
-  let value = parseInt(str, 10);
-  if (isNaN(value)) {
-    const normalized = normalizeDigits(str);
-    return normalized === null ? NaN : parseInt(normalized, 10);
-  } else {
-    return value;
+  if (typeof str !== "string" || str.length === 0) {
+    return NaN;
   }
+  if (/^\d+$/.test(str)) {
+    return parseInt(str, 10);
+  }
+  const normalized = normalizeDigits(str);
+  return normalized === null ? NaN : parseInt(normalized, 10);
 }
 
 // cache of {numberingSystem: {append: regex}}

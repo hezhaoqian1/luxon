@@ -1,4 +1,71 @@
 import Duration from "../duration.js";
+import { daysInMonth, floorMod } from "./util.js";
+
+const DAY_MS = 86400000;
+const GREGORIAN_400Y_MS = 146097 * DAY_MS;
+
+// Howard Hinnant's proleptic Gregorian days_from_civil:
+// maps (year, month, day) to exact integer day number since 1970-01-01 without Date.UTC.
+function daysFromCivil(year, month, day) {
+  const y = year - (month <= 2 ? 1 : 0);
+  const era = Math.floor(y / 400);
+  const yoe = y - era * 400;
+  const doy = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+// Compute highWater - cursor when highWater = earlier.plus(results + 1[lowestOrder])
+// overflows JS Date's +MAX_DATE boundary.
+function estimateHighWaterSpan(earlier, cursor, later, results, lowestOrder) {
+  const nextYears = (results.years || 0) + (lowestOrder === "years" ? 1 : 0);
+  const nextQuarters = (results.quarters || 0) + (lowestOrder === "quarters" ? 1 : 0);
+  const nextMonths = (results.months || 0) + (lowestOrder === "months" ? 1 : 0);
+  const nextWeeks = (results.weeks || 0) + (lowestOrder === "weeks" ? 1 : 0);
+  const nextDays = (results.days || 0) + (lowestOrder === "days" ? 1 : 0);
+
+  const rawMonth = earlier.c.month + nextMonths + nextQuarters * 3;
+  const targetMonth = floorMod(rawMonth - 1, 12) + 1;
+  const targetYear = earlier.c.year + nextYears + (rawMonth - targetMonth) / 12;
+  const targetDay = Math.min(earlier.c.day, daysInMonth(targetYear, targetMonth));
+
+  const targetDayNum = daysFromCivil(targetYear, targetMonth, targetDay) + nextDays + nextWeeks * 7;
+  const earlierTodMs =
+    ((earlier.c.hour * 60 + earlier.c.minute) * 60 + earlier.c.second) * 1000 +
+    earlier.c.millisecond;
+  const targetLocalMs = targetDayNum * DAY_MS + earlierTodMs;
+
+  let highWaterEffectiveO = earlier.o;
+  const zone = earlier.zone;
+  if (!zone.isUniversal) {
+    if (zone.type === "iana" || zone.type === "system") {
+      // Post-2100 IANA/system rules are strictly 400-year periodic; project back 400y
+      // to evaluate fixOffset semantics at the exact target calendar time.
+      const shiftedLocalMs = targetLocalMs - GREGORIAN_400Y_MS;
+      const guessO = zone.offset(shiftedLocalMs - Math.round(earlier.o * 60000));
+      if (!Number.isNaN(guessO)) {
+        if (guessO === earlier.o) {
+          highWaterEffectiveO = earlier.o;
+        } else {
+          const confirmedO = zone.offset(shiftedLocalMs - Math.round(guessO * 60000));
+          if (!Number.isNaN(confirmedO)) {
+            highWaterEffectiveO = confirmedO === guessO ? confirmedO : Math.min(guessO, confirmedO);
+          } else {
+            highWaterEffectiveO = guessO;
+          }
+        }
+      }
+    } else if (zone.equals(later.zone)) {
+      highWaterEffectiveO = later.o;
+    }
+  }
+
+  if (Number.isNaN(highWaterEffectiveO)) {
+    return NaN;
+  }
+  const highWaterTs = targetLocalMs - Math.round(highWaterEffectiveO * 60000);
+  return highWaterTs - cursor.ts;
+}
 
 function dayDiff(earlier, later) {
   const utcDayStart = (dt) => dt.toUTC(0, { keepLocalTime: true }).startOf("day").valueOf(),
@@ -99,6 +166,13 @@ export default function (earlier, later, units, opts) {
         const span = highWater - cursor;
         if (span > 0) {
           results[lowestOrder] = (results[lowestOrder] || 0) + remainingMillis / span;
+        }
+      } else {
+        const span = estimateHighWaterSpan(earlier, cursor, later, results, lowestOrder);
+        if (span > 0) {
+          const frac = remainingMillis / span;
+          results[lowestOrder] =
+            (results[lowestOrder] || 0) + (frac < 1 ? frac : 1 - Number.EPSILON);
         }
       }
     }

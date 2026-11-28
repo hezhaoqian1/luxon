@@ -51,6 +51,13 @@ import {
   InvalidDateTimeError,
 } from "./errors.js";
 import Invalid from "./impl/invalid.js";
+import {
+  MINUTE_MS,
+  HOUR_MS,
+  SUBMINUTE_OFFSET_CUTOFF_TS,
+  singleOffsetCount,
+  countSubDayUnitsInZone,
+} from "./impl/subdayCount.js";
 
 const INVALID = "Invalid DateTime";
 const MAX_DATE = 8.64e15;
@@ -739,6 +746,46 @@ function diffRelative(start, end, opts) {
       if (opts.calendary) {
         if (!end.hasSame(start, unit)) {
           const normalizedUnit = Duration.normalizeUnit(unit);
+          if (
+            start.isValid &&
+            end.isValid &&
+            start.zone.equals(end.zone) &&
+            (normalizedUnit === "hours" ||
+              normalizedUnit === "minutes" ||
+              normalizedUnit === "seconds")
+          ) {
+            const earlier = start.ts < end.ts ? start : end;
+            const later = start.ts < end.ts ? end : start;
+            const earlierOMs = Math.round(earlier.o * MINUTE_MS);
+            const laterOMs = Math.round(later.o * MINUTE_MS);
+            const firstTs = Math.trunc(earlier.ts + earlierOMs) - earlierOMs;
+            const lastTs = Math.max(firstTs, Math.trunc(later.ts + laterOMs) - laterOMs);
+            const zone = earlier.zone;
+            let count;
+            if (normalizedUnit === "seconds") {
+              if (zone.isUniversal || zone.type === "iana" || zone.type === "system") {
+                count = Math.floor(lastTs / 1000) - Math.floor(firstTs / 1000) + 1;
+              } else {
+                count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, 1000);
+              }
+            } else if (normalizedUnit === "minutes") {
+              if (
+                zone.isUniversal ||
+                ((zone.type === "iana" || zone.type === "system") &&
+                  firstTs >= SUBMINUTE_OFFSET_CUTOFF_TS &&
+                  Number.isInteger(earlier.o))
+              ) {
+                count = singleOffsetCount(firstTs, lastTs, earlier.o, MINUTE_MS);
+              } else {
+                count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, MINUTE_MS);
+              }
+            } else {
+              count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, HOUR_MS);
+            }
+            if (Number.isFinite(count)) {
+              return (end.ts >= start.ts ? 1 : -1) * (count - 1);
+            }
+          }
           const startAligned = start.startOf(normalizedUnit);
           const endAligned = end.startOf(normalizedUnit);
           if (

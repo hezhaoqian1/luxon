@@ -1,4 +1,5 @@
 import { formatOffset, parseZoneInfo } from "../impl/util.js";
+import { registerBuiltinSystemZone } from "../impl/subdayCount.js";
 import Zone from "../zone.js";
 
 let singleton = null;
@@ -8,6 +9,10 @@ let singleton = null;
  * @implements {Zone}
  */
 export default class SystemZone extends Zone {
+  constructor() {
+    super();
+    registerBuiltinSystemZone(this, SystemZone.prototype);
+  }
   /**
    * Get a singleton instance of the local zone
    * @return {SystemZone}

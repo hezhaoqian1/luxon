@@ -14,6 +14,7 @@ import {
   safeZoneOffset,
   findTransition,
   countSubDayUnitsInZone,
+  isBuiltinTzdbZone,
   resetSubdayCache,
 } from "./impl/subdayCount.js";
 
@@ -408,7 +409,7 @@ export default class Interval {
       const firstOMs = Math.round(firstO * MINUTE_MS);
       if (
         zone.isUniversal ||
-        ((zone.type === "iana" || zone.type === "system") &&
+        (isBuiltinTzdbZone(zone) &&
           firstTs >= SUBMINUTE_OFFSET_CUTOFF_TS &&
           firstOMs % MINUTE_MS === 0)
       ) {

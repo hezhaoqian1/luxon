@@ -14,6 +14,89 @@ const MAX_PERIODIC_CACHE_SIZE = 1024;
 export const SUBMINUTE_OFFSET_CUTOFF_TS = 94694400000; // 1973-01-01T00:00:00.000Z
 
 const periodicSubdayCache = new Map();
+const builtinIanaInstances = new WeakSet();
+const builtinSystemInstances = new WeakSet();
+let builtinIanaProto = null;
+let builtinSystemProto = null;
+
+export function registerBuiltinIanaZone(zone, proto) {
+  if (builtinIanaProto === null) {
+    builtinIanaProto = proto;
+  }
+  if (Object.getPrototypeOf(zone) === builtinIanaProto) {
+    builtinIanaInstances.add(zone);
+  }
+}
+
+export function registerBuiltinSystemZone(zone, proto) {
+  if (builtinSystemProto === null) {
+    builtinSystemProto = proto;
+  }
+  if (Object.getPrototypeOf(zone) === builtinSystemProto) {
+    builtinSystemInstances.add(zone);
+  }
+}
+
+function hasOwn(obj, prop) {
+  return Object.prototype.hasOwnProperty.call(obj, prop);
+}
+
+function isPlainOwnValue(obj, prop, type) {
+  const desc = Object.getOwnPropertyDescriptor(obj, prop);
+  return desc !== undefined && "value" in desc && typeof desc.value === type;
+}
+
+function getBuiltinTzdbZoneKind(zone) {
+  if (!zone || typeof zone !== "object") {
+    return null;
+  }
+  if (
+    builtinIanaProto !== null &&
+    builtinIanaInstances.has(zone) &&
+    Object.getPrototypeOf(zone) === builtinIanaProto &&
+    !hasOwn(zone, "offset") &&
+    zone.offset === builtinIanaProto.offset &&
+    !hasOwn(zone, "type") &&
+    !hasOwn(zone, "name") &&
+    !hasOwn(zone, "isUniversal") &&
+    !hasOwn(zone, "isValid") &&
+    isPlainOwnValue(zone, "valid", "boolean") &&
+    zone.valid === true &&
+    isPlainOwnValue(zone, "zoneName", "string") &&
+    zone.zoneName.length > 0
+  ) {
+    return "iana";
+  }
+  if (
+    builtinSystemProto !== null &&
+    builtinSystemInstances.has(zone) &&
+    Object.getPrototypeOf(zone) === builtinSystemProto &&
+    !hasOwn(zone, "offset") &&
+    zone.offset === builtinSystemProto.offset &&
+    !hasOwn(zone, "type") &&
+    !hasOwn(zone, "name") &&
+    !hasOwn(zone, "isUniversal") &&
+    !hasOwn(zone, "isValid")
+  ) {
+    return "system";
+  }
+  return null;
+}
+
+export function isBuiltinTzdbZone(zone) {
+  return getBuiltinTzdbZoneKind(zone) !== null;
+}
+
+function getPeriodicCacheKey(zone, zoneKind, unitMs) {
+  const name = zoneKind === "iana" ? zone.zoneName : zone.name;
+  if (typeof name !== "string" || name.length === 0) {
+    return null;
+  }
+  if (zoneKind === "system" && name === "Etc/Unknown") {
+    return null;
+  }
+  return `${zoneKind}|${name}|${unitMs}`;
+}
 
 export function resetSubdayCache() {
   periodicSubdayCache.clear();
@@ -138,11 +221,14 @@ function scanSubdayRange(zone, firstTs, lastTs, firstO, unitMs, stepMs) {
   return total;
 }
 
-function getPeriodicInfo(zone, unitMs) {
-  const key = `${zone.type}|${zone.name}|${unitMs}`;
-  let info = periodicSubdayCache.get(key);
-  if (info !== undefined) {
-    return info;
+function getPeriodicInfo(zone, zoneKind, unitMs) {
+  const key = getPeriodicCacheKey(zone, zoneKind, unitMs);
+  let info;
+  if (key !== null) {
+    info = periodicSubdayCache.get(key);
+    if (info !== undefined) {
+      return info;
+    }
   }
 
   const yearEnd = Date.UTC(2101, 0, 1);
@@ -202,15 +288,17 @@ function getPeriodicInfo(zone, unitMs) {
     cycleInc: null,
     histFullCount: null,
   };
-  if (periodicSubdayCache.size >= MAX_PERIODIC_CACHE_SIZE) {
-    periodicSubdayCache.clear();
+  if (key !== null) {
+    if (periodicSubdayCache.size >= MAX_PERIODIC_CACHE_SIZE) {
+      periodicSubdayCache.clear();
+    }
+    periodicSubdayCache.set(key, info);
   }
-  periodicSubdayCache.set(key, info);
   return info;
 }
 
-function countPeriodicSegment(zone, firstTs, lastTs, firstO, unitMs) {
-  const info = getPeriodicInfo(zone, unitMs);
+function countPeriodicSegment(zone, zoneKind, firstTs, lastTs, firstO, unitMs) {
+  const info = getPeriodicInfo(zone, zoneKind, unitMs);
   if (info.aligned) {
     return singleOffsetCount(firstTs, lastTs, firstO, unitMs);
   }
@@ -282,7 +370,8 @@ export function countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, unitMs) {
     return singleOffsetCount(firstTs, lastTs, firstO, unitMs);
   }
 
-  if (zone.type !== "iana" && zone.type !== "system") {
+  const zoneKind = getBuiltinTzdbZoneKind(zone);
+  if (zoneKind === null) {
     if (lastTs - firstTs > MAX_SUBDAY_SCAN_SPAN_MS) {
       return singleOffsetCount(firstTs, lastTs, firstO, unitMs);
     }
@@ -308,7 +397,7 @@ export function countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, unitMs) {
       total -= sameSubdayBucket(zone, prevEnd, s2Start, unitMs);
     }
     if (s2Start === HISTORICAL_START && s2End === FUTURE_BASE - 1) {
-      const info = getPeriodicInfo(zone, unitMs);
+      const info = getPeriodicInfo(zone, zoneKind, unitMs);
       if (info.histFullCount === null) {
         const s2O = s2Start === firstTs ? firstO : safeZoneOffset(zone, s2Start);
         if (Number.isNaN(s2O)) {
@@ -341,7 +430,7 @@ export function countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, unitMs) {
     if (hasPrev) {
       total -= sameSubdayBucket(zone, prevEnd, s3Start, unitMs);
     }
-    total += countPeriodicSegment(zone, s3Start, lastTs, s3O, unitMs);
+    total += countPeriodicSegment(zone, zoneKind, s3Start, lastTs, s3O, unitMs);
   }
 
   return total;

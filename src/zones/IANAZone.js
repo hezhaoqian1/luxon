@@ -1,4 +1,5 @@
 import { formatOffset, parseZoneInfo, isUndefined, objToLocalTS } from "../impl/util.js";
+import { registerBuiltinIanaZone } from "../impl/subdayCount.js";
 import Zone from "../zone.js";
 
 const dtfCache = new Map();
@@ -137,6 +138,7 @@ export default class IANAZone extends Zone {
     /** @private **/
     this.zoneName =
       normalizedName && normalizedName.toLowerCase() === name.toLowerCase() ? normalizedName : name;
+    registerBuiltinIanaZone(this, IANAZone.prototype);
   }
 
   /**

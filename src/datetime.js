@@ -57,6 +57,7 @@ import {
   SUBMINUTE_OFFSET_CUTOFF_TS,
   singleOffsetCount,
   countSubDayUnitsInZone,
+  isBuiltinTzdbZone,
 } from "./impl/subdayCount.js";
 
 const INVALID = "Invalid DateTime";
@@ -892,7 +893,7 @@ function diffRelative(start, end, opts) {
             const zone = earlier.zone;
             let count;
             if (normalizedUnit === "seconds") {
-              if (zone.isUniversal || zone.type === "iana" || zone.type === "system") {
+              if (zone.isUniversal || isBuiltinTzdbZone(zone)) {
                 count = Math.floor(lastTs / 1000) - Math.floor(firstTs / 1000) + 1;
               } else {
                 count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, 1000);
@@ -900,7 +901,7 @@ function diffRelative(start, end, opts) {
             } else if (normalizedUnit === "minutes") {
               if (
                 zone.isUniversal ||
-                ((zone.type === "iana" || zone.type === "system") &&
+                (isBuiltinTzdbZone(zone) &&
                   firstTs >= SUBMINUTE_OFFSET_CUTOFF_TS &&
                   Number.isInteger(earlier.o))
               ) {

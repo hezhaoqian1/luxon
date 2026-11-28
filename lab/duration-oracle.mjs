@@ -128,13 +128,6 @@ export const DOCUMENTED_DURATION_SEMANTICS = Object.freeze({
  */
 export const TRACKED_DURATION_BUGS = Object.freeze({
   // --- Duration-Batch-A: matrix / normalize / shiftTo / rescale ---
-  reconfigure_conversionAccuracy_keeps_stale_matrix: {
-    severity: "P0",
-    plannedBatch: "Duration-Batch-A",
-    method: "Duration#reconfigure",
-    summary:
-      "Duration#reconfigure({ conversionAccuracy }) passes old dur.matrix through clone(), keeping the stale matrix instead of switching to accurateMatrix/casualMatrix.",
-  },
   normalize_mixed_signs_on_fractional_borrow: {
     severity: "P0",
     plannedBatch: "Duration-Batch-A",

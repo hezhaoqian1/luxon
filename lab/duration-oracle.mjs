@@ -128,13 +128,6 @@ export const DOCUMENTED_DURATION_SEMANTICS = Object.freeze({
  */
 export const TRACKED_DURATION_BUGS = Object.freeze({
   // --- Duration-Batch-C: Invalid propagation, DateTime forwarding, API guards ---
-  reconfigure_resurrects_invalid_duration: {
-    severity: "P0",
-    plannedBatch: "Duration-Batch-C",
-    method: "Duration#reconfigure",
-    summary:
-      "Duration.invalid('bad').reconfigure(...) omits if (!this.isValid) return this; and resurrects a VALID empty Duration ({}).",
-  },
   duration_plus_invalid_rhs_throws: {
     severity: "P0",
     plannedBatch: "Duration-Batch-C",

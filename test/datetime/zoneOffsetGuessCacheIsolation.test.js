@@ -250,54 +250,82 @@ describe("DateTime zoneOffsetGuessCache isolation from spoofed, subclassed, muta
             expect(recovered.hour).toBe(12);
           }
 
-          // 2. Temporarily non-finite or out-of-range Settings.now() does not freeze bad zoneOffsetTs
-          for (const badNow of [NaN, Infinity, 1e20, -1e20]) {
-            Settings.resetCaches();
-            Settings.now = () => badNow;
-            const badDt = DateTime.local(2024, 6, 1, 12, 0, { zone: "America/New_York" });
-            expect(badDt.isValid).toBe(false);
-
-            // Restore Settings.now WITHOUT calling Settings.resetCaches()
-            Settings.now = () => nowTs;
-            const recovered = DateTime.local(2024, 6, 1, 12, 0, { zone: "America/New_York" });
-            expect(recovered.isValid).toBe(true);
-            expect(recovered.offset).toBe(-240);
-            expect(recovered.hour).toBe(12);
-          }
-
-          // 3. Temporarily coercible non-numeric Settings.now() (null, ISO string) must not
-          // populate zoneOffsetGuessCache while zoneOffsetTs stays undefined
+          // 2. Temporarily non-finite, out-of-range, or coercible non-numeric Settings.now() still
+          // resolves explicit-component DateTime.local() (matching warm cache under both throwOnInvalid
+          // modes) without freezing zoneOffsetTs or populating zoneOffsetGuessCache
           const expectedFallBackOffset = season === "winter" ? -300 : -240;
-          for (const badNow of [null, "1970-01-01T00:00:00Z"]) {
-            Settings.resetCaches();
-            Settings.now = () => badNow;
-            DateTime.local(2024, 6, 1, 12, 0, { zone: "America/New_York" });
-
-            // Restore Settings.now WITHOUT calling Settings.resetCaches()
-            Settings.now = () => nowTs;
-            const fallBack = DateTime.local(2024, 11, 3, 1, 30, { zone: "America/New_York" });
-            expect(fallBack.isValid).toBe(true);
-            expect(fallBack.offset).toBe(expectedFallBackOffset);
-          }
-
-          // 4. Temporarily +-MAX_DATE Settings.now() must not freeze zoneOffsetTs into NaN
-          // for zones whose shifted local timestamp overflows/underflows JS Date bounds
           const MAX_DATE = 8.64e15;
+          const DAY_MS = 86400000;
+          const HOUR_MS = 3600000;
+          for (const badNow of [
+            NaN,
+            Infinity,
+            -Infinity,
+            1e20,
+            -1e20,
+            null,
+            "1970-01-01T00:00:00Z",
+          ]) {
+            for (const throwOnInvalid of [false, true]) {
+              Settings.resetCaches();
+              Settings.throwOnInvalid = throwOnInvalid;
+              Settings.now = () => badNow;
+
+              const dt = DateTime.local(2024, 6, 1, 12, 0, { zone: "America/New_York" });
+              expect(dt.isValid).toBe(true);
+              expect(dt.offset).toBe(-240);
+              expect(dt.hour).toBe(12);
+
+              // No-arg DateTime.local() still reflects invalid numeric Settings.now()
+              if (
+                typeof badNow === "number" &&
+                (!Number.isFinite(badNow) || Math.abs(badNow) > MAX_DATE)
+              ) {
+                Settings.throwOnInvalid = false;
+                expect(DateTime.local({ zone: "America/New_York" }).isValid).toBe(false);
+                Settings.throwOnInvalid = throwOnInvalid;
+              }
+
+              // Restore Settings.now WITHOUT calling Settings.resetCaches():
+              // ambiguous fall-back hour must reflect restored season's offset (proves cache was not populated)
+              Settings.now = () => nowTs;
+              const fallBack = DateTime.local(2024, 11, 3, 1, 30, { zone: "America/New_York" });
+              expect(fallBack.isValid).toBe(true);
+              expect(fallBack.offset).toBe(expectedFallBackOffset);
+            }
+          }
+          Settings.throwOnInvalid = false;
+
+          // 3. +-MAX_DATE and edge-band Settings.now() succeed immediately on cold cache
+          // (under throwOnInvalid = false and true) without freezing zoneOffsetTs
           for (const [edgeNow, targetZone, expectedOffset] of [
             [MAX_DATE, "Asia/Tokyo", 540],
+            [MAX_DATE - 1, "Asia/Tokyo", 540],
+            [MAX_DATE - 12 * HOUR_MS, "Pacific/Kiritimati", 840],
+            [MAX_DATE - DAY_MS + 1, "Pacific/Kiritimati", 840],
             [-MAX_DATE, "America/New_York", -240],
+            [-MAX_DATE + 1, "America/New_York", -240],
+            [-MAX_DATE + 12 * HOUR_MS, "Asia/Manila", 480],
+            [-MAX_DATE + DAY_MS - 1, "Asia/Manila", 480],
           ]) {
-            Settings.resetCaches();
-            Settings.now = () => edgeNow;
-            DateTime.local(2024, 6, 1, 12, 0, { zone: targetZone });
+            for (const throwOnInvalid of [false, true]) {
+              Settings.resetCaches();
+              Settings.throwOnInvalid = throwOnInvalid;
+              Settings.now = () => edgeNow;
 
-            // Restore Settings.now WITHOUT calling Settings.resetCaches()
-            Settings.now = () => nowTs;
-            const recovered = DateTime.local(2024, 6, 1, 12, 0, { zone: targetZone });
-            expect(recovered.isValid).toBe(true);
-            expect(recovered.offset).toBe(expectedOffset);
-            expect(recovered.hour).toBe(12);
+              const coldDt = DateTime.local(2024, 6, 15, 12, 0, { zone: targetZone });
+              expect(coldDt.isValid).toBe(true);
+              expect(coldDt.offset).toBe(expectedOffset);
+              expect(coldDt.hour).toBe(12);
+
+              // Restore Settings.now WITHOUT calling Settings.resetCaches()
+              Settings.now = () => nowTs;
+              const fallBack = DateTime.local(2024, 11, 3, 1, 30, { zone: "America/New_York" });
+              expect(fallBack.isValid).toBe(true);
+              expect(fallBack.offset).toBe(expectedFallBackOffset);
+            }
           }
+          Settings.throwOnInvalid = false;
         });
       });
 

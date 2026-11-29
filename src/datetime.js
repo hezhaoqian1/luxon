@@ -704,6 +704,11 @@ function guessOffsetForZone(zone) {
     ts = Settings.now();
     if (Number.isFinite(ts) && ts >= -MAX_DATE + DAY_MS && ts <= MAX_DATE - DAY_MS) {
       zoneOffsetTs = ts;
+    } else {
+      ts =
+        Number.isFinite(ts) && ts >= -MAX_DATE && ts <= MAX_DATE
+          ? Math.min(MAX_DATE - DAY_MS, Math.max(-MAX_DATE + DAY_MS, ts))
+          : 0;
     }
   }
 

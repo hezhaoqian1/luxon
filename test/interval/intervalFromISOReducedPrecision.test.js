@@ -383,6 +383,163 @@ describe("Interval.fromISO reduced-precision end inheritance across DST and offs
           );
           expect(utcTokyoIanaEnd.length("hours")).toBe(1);
 
+          // RFC 9557 Z[IANA] start + zero-offset bracketed IANA ends (+00:00[UTC]/[Etc/UTC]/[GMT]/[Europe/London] etc.)
+          for (const endSuffix of [
+            "23:30:00+00:00[UTC]",
+            "23:30:00-00:00[UTC]",
+            "T23:30:00+00:00[UTC]",
+            "23:30:00+00:00[Etc/UTC]",
+            "23:30:00+00:00[GMT]",
+            "23:30:00+00:00[Etc/GMT]",
+            "23:30:00+00:00[Atlantic/Reykjavik]",
+            "23:30:00+00:00[Europe/London]",
+          ]) {
+            const iv = Interval.fromISO(`2024-12-31T22:30:00Z[Asia/Tokyo]/${endSuffix}`, {
+              setZone: true,
+            });
+            expect(iv.isValid).toBe(true);
+            expect(iv.end.year).toBe(2024);
+            expect(iv.end.month).toBe(12);
+            expect(iv.end.day).toBe(31);
+            expect(iv.end.hour).toBe(23);
+            expect(iv.end.minute).toBe(30);
+            expect(iv.end.offset).toBe(0);
+            expect(iv.length("minutes")).toBe(60);
+          }
+
+          // Cross-year negative-offset start with +00:00[UTC] under setZone: true and setZone: false
+          const nyToUtcBracket = Interval.fromISO(
+            "2024-01-01T01:00:00Z[America/New_York]/02:00:00+00:00[UTC]",
+            { setZone: true }
+          );
+          expect(nyToUtcBracket.isValid).toBe(true);
+          expect(nyToUtcBracket.end.toISO({ extendedZone: true })).toBe(
+            "2024-01-01T02:00:00.000+00:00[UTC]"
+          );
+          expect(nyToUtcBracket.length("minutes")).toBe(60);
+
+          const nyToUtcBracketProj = Interval.fromISO(
+            "2024-01-01T01:00:00Z[America/New_York]/02:00:00+00:00[UTC]",
+            { zone: "America/New_York" }
+          );
+          expect(nyToUtcBracketProj.isValid).toBe(true);
+          expect(nyToUtcBracketProj.end.toISO({ extendedZone: true })).toBe(
+            "2023-12-31T21:00:00.000-05:00[America/New_York]"
+          );
+          expect(nyToUtcBracketProj.length("minutes")).toBe(60);
+
+          // Cross-year day+time, leap 02-29, ISO week, and ordinal reduced-precision +00:00[UTC] ends
+          const nyDayUtc = Interval.fromISO(
+            "2024-01-01T01:00:00Z[America/New_York]/02T05:00:00+00:00[UTC]",
+            { setZone: true }
+          );
+          expect(nyDayUtc.isValid).toBe(true);
+          expect(nyDayUtc.end.toISO({ extendedZone: true })).toBe(
+            "2024-01-02T05:00:00.000+00:00[UTC]"
+          );
+          expect(nyDayUtc.length("hours")).toBe(28);
+
+          const nyLeapUtc = Interval.fromISO(
+            "2024-01-01T01:00:00Z[America/New_York]/02-29T05:00:00+00:00[UTC]",
+            { setZone: true }
+          );
+          expect(nyLeapUtc.isValid).toBe(true);
+          expect(nyLeapUtc.end.toISO({ extendedZone: true })).toBe(
+            "2024-02-29T05:00:00.000+00:00[UTC]"
+          );
+
+          const nyWeekUtc = Interval.fromISO(
+            "2024-01-01T01:00:00Z[America/New_York]/W01-2T05:00:00+00:00[UTC]",
+            { setZone: true }
+          );
+          expect(nyWeekUtc.isValid).toBe(true);
+          expect(nyWeekUtc.end.toISO({ extendedZone: true })).toBe(
+            "2024-01-02T05:00:00.000+00:00[UTC]"
+          );
+
+          const nyOrdinalUtc = Interval.fromISO(
+            "2024-01-01T01:00:00Z[America/New_York]/002T05:00:00+00:00[UTC]",
+            { setZone: true }
+          );
+          expect(nyOrdinalUtc.isValid).toBe(true);
+          expect(nyOrdinalUtc.end.toISO({ extendedZone: true })).toBe(
+            "2024-01-02T05:00:00.000+00:00[UTC]"
+          );
+
+          // Non-leap UTC year rejects 02-29+00:00[UTC] (matching Z[UTC]) while leap Tokyo keeps 02-29+00:00[Asia/Tokyo]
+          expect(
+            Interval.fromISO("2023-12-31T22:30:00Z[Asia/Tokyo]/02-29T05:00:00+00:00[UTC]", {
+              setZone: true,
+            }).isValid
+          ).toBe(false);
+
+          Settings.throwOnInvalid = true;
+          const leapTokyoEnd = Interval.fromISO(
+            "2023-12-31T22:30:00Z[Asia/Tokyo]/02-29T08:30:00+00:00[Asia/Tokyo]",
+            { setZone: true }
+          );
+          expect(leapTokyoEnd.isValid).toBe(true);
+          expect(leapTokyoEnd.end.toISO({ extendedZone: true })).toBe(
+            "2024-02-29T08:30:00.000+09:00[Asia/Tokyo]"
+          );
+          Settings.throwOnInvalid = false;
+
+          // Seasonal Europe/London: summer BST preserves wall-clock start.c, while DST transitions INTO UTC+0 resolve cleanly
+          const londonSummer = Interval.fromISO(
+            "2024-07-01T22:30:00Z[Asia/Tokyo]/23:30:00+00:00[Europe/London]",
+            { setZone: true }
+          );
+          expect(londonSummer.isValid).toBe(true);
+          expect(londonSummer.end.toISO({ extendedZone: true })).toBe(
+            "2024-07-02T23:30:00.000+01:00[Europe/London]"
+          );
+
+          const londonFallBack = Interval.fromISO(
+            "2024-10-27T00:30:00Z[America/New_York]/01:30:00+00:00[Europe/London]",
+            { setZone: true }
+          );
+          expect(londonFallBack.isValid).toBe(true);
+          expect(londonFallBack.end.toISO({ extendedZone: true })).toBe(
+            "2024-10-27T01:30:00.000+00:00[Europe/London]"
+          );
+          expect(londonFallBack.length("minutes")).toBe(60);
+
+          const azoresSpringIntoUtc = Interval.fromISO(
+            "2024-03-31T00:30:00Z[America/New_York]/01:30:00+00:00[Atlantic/Azores]",
+            { setZone: true }
+          );
+          expect(azoresSpringIntoUtc.isValid).toBe(true);
+          expect(azoresSpringIntoUtc.end.toISO({ extendedZone: true })).toBe(
+            "2024-03-31T01:30:00.000+00:00[Atlantic/Azores]"
+          );
+          expect(azoresSpringIntoUtc.length("minutes")).toBe(60);
+
+          const trollFallBackIntoUtc = Interval.fromISO(
+            "2024-10-27T00:30:00Z[America/New_York]/01:30:00+00:00[Antarctica/Troll]",
+            { setZone: true }
+          );
+          expect(trollFallBackIntoUtc.isValid).toBe(true);
+          expect(trollFallBackIntoUtc.end.toISO({ extendedZone: true })).toBe(
+            "2024-10-27T01:30:00.000+00:00[Antarctica/Troll]"
+          );
+          expect(trollFallBackIntoUtc.length("minutes")).toBe(60);
+
+          // Invalid bracketed zone remains unparsable under both throwOnInvalid modes
+          const invalidBracket = Interval.fromISO(
+            "2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00+00:00[Invalid/Zone]",
+            { setZone: true }
+          );
+          expect(invalidBracket.isValid).toBe(false);
+          expect(invalidBracket.invalidReason).toBe("unparsable");
+
+          Settings.throwOnInvalid = true;
+          expect(() =>
+            Interval.fromISO("2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00+00:00[Invalid/Zone]", {
+              setZone: true,
+            })
+          ).toThrow(/Invalid Interval: unparsable/);
+          Settings.throwOnInvalid = false;
+
           // Duration-first form continues to parse unaffected
           const durFirst = Interval.fromISO("PT1H/2024-11-03T00:45:00-05:00", { setZone: true });
           expect(durFirst.isValid).toBe(true);

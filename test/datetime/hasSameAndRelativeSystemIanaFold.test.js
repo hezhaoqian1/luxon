@@ -3,7 +3,7 @@
 import { execFileSync } from "child_process";
 import path from "path";
 import { pathToFileURL } from "url";
-import { DateTime, Interval, Settings } from "../../src/luxon";
+import { DateTime, Interval, Settings, Zone } from "../../src/luxon";
 
 const NOW_SAMPLES = {
   winter: Date.UTC(2026, 0, 15, 12, 0, 0),
@@ -119,6 +119,225 @@ describe("DateTime#hasSame and DateTime#toRelativeCalendar across equivalent Sys
           expect(utcFixed.hasSame(nyEarly, "hour")).toBe(true);
           expect(nyLate.hasSame(utcIana, "hour")).toBe(true);
           expect(utcIana.hasSame(nyLate, "hour")).toBe(true);
+
+          // Distinct non-alias IANA zones sharing a DST fold must preserve #584 cross-zone
+          // wall-clock semantics and transitivity (e.g. Europe/Paris vs Europe/Berlin,
+          // America/New_York vs America/Toronto, Australia/Sydney vs Australia/Melbourne)
+          for (const [isoA, zoneA, isoB, zoneB] of [
+            [
+              "2020-10-25T02:30:00+02:00",
+              "Europe/Paris",
+              "2020-10-25T02:30:00+01:00",
+              "Europe/Berlin",
+            ],
+            [
+              "2024-11-03T01:30:00-04:00",
+              "America/New_York",
+              "2024-11-03T01:30:00-05:00",
+              "America/Toronto",
+            ],
+            [
+              "2024-04-07T02:30:00+11:00",
+              "Australia/Sydney",
+              "2024-04-07T02:30:00+10:00",
+              "Australia/Melbourne",
+            ],
+            [
+              "2024-10-27T01:30:00+01:00",
+              "Europe/London",
+              "2024-10-27T01:30:00+00:00",
+              "Atlantic/Canary",
+            ],
+          ]) {
+            const dtA = DateTime.fromISO(isoA, { zone: zoneA, locale: "en-US" });
+            const dtB = DateTime.fromISO(isoB, { zone: zoneB, locale: "en-US" });
+            expect(dtA.hasSame(dtB, "hour")).toBe(true);
+            expect(dtB.hasSame(dtA, "hour")).toBe(true);
+            expect(dtB.toRelativeCalendar({ base: dtA, unit: "hours" })).toBe("in 0 hours");
+          }
+        });
+      });
+
+      test("canonicalizes IANA/CLDR zone aliases across SystemZone and IANAZone in hasSame and toRelativeCalendar, and shifts sub-second universal zones in seconds", () => {
+        withFrozenNow(nowTs, () => {
+          // 1. IANAZone vs IANAZone canonical aliases on DST folds & midnight transitions
+          const lhA = DateTime.fromISO("2024-04-07T01:45:00+11:00", {
+            zone: "Australia/Lord_Howe",
+            locale: "en-US",
+          });
+          const lhB = DateTime.fromISO("2024-04-07T01:45:00+10:30", {
+            zone: "Australia/LHI",
+            locale: "en-US",
+          });
+          expect(lhA.hasSame(lhB, "hour")).toBe(false);
+          expect(lhB.hasSame(lhA, "hour")).toBe(false);
+          expect(lhB.toRelativeCalendar({ base: lhA, unit: "hours" })).toBe("in 1 hour");
+          expect(lhA.toRelativeCalendar({ base: lhB, unit: "hours" })).toBe("1 hour ago");
+
+          const lhSpringBase = DateTime.fromISO("2024-10-06T03:45:00+11:00", {
+            zone: "Australia/Lord_Howe",
+            locale: "en-US",
+          });
+          const lhSpringPrev = DateTime.fromISO("2024-10-06T02:45:00+11:00", {
+            zone: "Australia/LHI",
+            locale: "en-US",
+          });
+          expect(lhSpringPrev.toRelativeCalendar({ base: lhSpringBase, unit: "hours" })).toBe(
+            "1 hour ago"
+          );
+
+          const havA = DateTime.fromISO("2024-03-10T12:00:00", {
+            zone: "Cuba",
+            locale: "en-US",
+          });
+          const havB = DateTime.fromISO("2024-03-11T12:00:00", {
+            zone: "America/Havana",
+            locale: "en-US",
+          });
+          expect(havA.toRelativeCalendar({ base: havB })).toBe("yesterday");
+          expect(havB.toRelativeCalendar({ base: havA })).toBe("tomorrow");
+
+          const spA = DateTime.fromISO("2018-11-04T01:00:00-02:00", {
+            zone: "Brazil/East",
+            locale: "en-US",
+          });
+          const spB = DateTime.fromISO("2018-11-05T00:00:00-02:00", {
+            zone: "America/Sao_Paulo",
+            locale: "en-US",
+          });
+          expect(spB.toRelativeCalendar({ base: spA })).toBe("tomorrow");
+          expect(spA.toRelativeCalendar({ base: spB })).toBe("yesterday");
+
+          const chA = DateTime.fromISO("2024-09-29T02:50:00+12:45", {
+            zone: "NZ-CHAT",
+            locale: "en-US",
+          });
+          const chB = DateTime.fromISO("2024-09-29T03:15:00+12:45", {
+            zone: "Pacific/Chatham",
+            locale: "en-US",
+          });
+          expect(chB.toRelativeCalendar({ base: chA, unit: "hours" })).toBe("in 1 hour");
+          expect(chA.toRelativeCalendar({ base: chB, unit: "hours" })).toBe("1 hour ago");
+
+          const kyivA = DateTime.fromISO("1981-04-01T12:00:00", {
+            zone: "Europe/Kyiv",
+            locale: "en-US",
+          });
+          const kyivB = DateTime.fromISO("1981-04-02T12:00:00", {
+            zone: "Europe/Kiev",
+            locale: "en-US",
+          });
+          expect(kyivA.toRelativeCalendar({ base: kyivB })).toBe("yesterday");
+          expect(kyivB.toRelativeCalendar({ base: kyivA })).toBe("tomorrow");
+
+          // 2. SystemZone vs IANAZone canonical aliases (incl. TZ=Europe/Kyiv -> SystemZone.name Europe/Kiev)
+          expect(() =>
+            runSouthernHemisphereSystemIanaCheck(
+              "America/Havana",
+              nowTs,
+              `
+              const baseSys = DateTime.fromISO("2024-03-11T12:00:00", { locale: "en-US" });
+              const prevAlias = DateTime.fromISO("2024-03-10T12:00:00", { zone: "Cuba", locale: "en-US" });
+              assert.strictEqual(prevAlias.toRelativeCalendar({ base: baseSys }), "yesterday");
+              assert.strictEqual(baseSys.toRelativeCalendar({ base: prevAlias }), "tomorrow");
+            `
+            )
+          ).not.toThrow();
+
+          expect(() =>
+            runSouthernHemisphereSystemIanaCheck(
+              "Australia/Lord_Howe",
+              nowTs,
+              `
+              const lhBase = DateTime.fromISO("2024-10-06T03:45:00+11:00", { locale: "en-US" });
+              const lhPrev = DateTime.fromISO("2024-10-06T02:45:00+11:00", { zone: "Australia/LHI", locale: "en-US" });
+              assert.strictEqual(lhPrev.toRelativeCalendar({ base: lhBase, unit: "hours" }), "1 hour ago");
+              assert.strictEqual(lhBase.toRelativeCalendar({ base: lhPrev, unit: "hours" }), "in 1 hour");
+            `
+            )
+          ).not.toThrow();
+
+          expect(() =>
+            runSouthernHemisphereSystemIanaCheck(
+              "Europe/Kyiv",
+              nowTs,
+              `
+              const sysKiev = DateTime.fromISO("1981-04-02T12:00:00", { locale: "en-US" });
+              const ianaKyiv = DateTime.fromISO("1981-04-01T12:00:00", { zone: "Europe/Kyiv", locale: "en-US" });
+              assert.strictEqual(ianaKyiv.toRelativeCalendar({ base: sysKiev }), "yesterday");
+              assert.strictEqual(sysKiev.toRelativeCalendar({ base: ianaKyiv }), "tomorrow");
+            `
+            )
+          ).not.toThrow();
+
+          // 3. Custom universal Zone with positive (+500ms) and negative (-500ms) sub-second offsets
+          class SubSecondUniversalZone extends Zone {
+            constructor(offsetMinutes) {
+              super();
+              this._offset = offsetMinutes;
+            }
+            get type() {
+              return "halfsec";
+            }
+            get name() {
+              return `SubSec(${this._offset})`;
+            }
+            get isUniversal() {
+              return true;
+            }
+            get isValid() {
+              return true;
+            }
+            offset() {
+              return this._offset;
+            }
+            offsetName() {
+              return "HS";
+            }
+            formatOffset() {
+              return "+00:00";
+            }
+            equals(other) {
+              return other === this;
+            }
+          }
+          const hs = new SubSecondUniversalZone(1 / 120);
+          const t0 = DateTime.fromMillis(0, { zone: hs, locale: "en-US" });
+          const t500 = DateTime.fromMillis(500, { zone: hs, locale: "en-US" });
+          const t1500 = DateTime.fromMillis(1500, { zone: hs, locale: "en-US" });
+          expect(t500.hasSame(t0, "second")).toBe(false);
+          expect(t500.toRelativeCalendar({ base: t0, unit: "seconds" })).toBe("in 1 second");
+          expect(t0.toRelativeCalendar({ base: t500, unit: "seconds" })).toBe("1 second ago");
+          expect(t1500.toRelativeCalendar({ base: t0, unit: "seconds" })).toBe("in 2 seconds");
+          expect(t0.toRelativeCalendar({ base: t1500, unit: "seconds" })).toBe("2 seconds ago");
+
+          const hsNeg = new SubSecondUniversalZone(-1 / 120);
+          const n0 = DateTime.fromMillis(1000, { zone: hsNeg, locale: "en-US" }); // local 00:00:00.500
+          const n500 = DateTime.fromMillis(1500, { zone: hsNeg, locale: "en-US" }); // local 00:00:01.000
+          expect(n500.hasSame(n0, "second")).toBe(false);
+          expect(n500.toRelativeCalendar({ base: n0, unit: "seconds" })).toBe("in 1 second");
+          expect(n0.toRelativeCalendar({ base: n500, unit: "seconds" })).toBe("1 second ago");
+
+          // 4. Object.prototype.dateStyle = "bogus" pollution must not break cold canonicalizeZoneName
+          const usEastFold1 = DateTime.fromISO("2024-11-03T01:30:00-04:00", {
+            zone: "US/Eastern",
+            locale: "en-US",
+          });
+          const nyFold2 = DateTime.fromISO("2024-11-03T01:30:00-05:00", {
+            zone: "America/New_York",
+            locale: "en-US",
+          });
+          Object.defineProperty(Object.prototype, "dateStyle", {
+            configurable: true,
+            writable: true,
+            value: "bogus",
+          });
+          try {
+            expect(usEastFold1.hasSame(nyFold2, "hour")).toBe(false);
+            expect(nyFold2.hasSame(usEastFold1, "hour")).toBe(false);
+          } finally {
+            delete Object.prototype.dateStyle;
+          }
         });
       });
 

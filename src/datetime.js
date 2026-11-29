@@ -57,9 +57,10 @@ import {
   SUBMINUTE_OFFSET_CUTOFF_TS,
   singleOffsetCount,
   countSubDayUnitsInZone,
+  safeZoneOffset,
   isBuiltinTzdbZone,
   isBuiltinIanaZone,
-  isBuiltinSystemZone,
+  getBuiltinCanonicalZoneName,
 } from "./impl/subdayCount.js";
 
 const INVALID = "Invalid DateTime";
@@ -991,25 +992,17 @@ function sameEffectiveZone(start, end) {
   if (start.zone.equals(end.zone)) {
     return true;
   }
-  let sysZone = null;
-  let ianaZone = null;
-  if (isBuiltinSystemZone(start.zone) && isBuiltinIanaZone(end.zone)) {
-    sysZone = start.zone;
-    ianaZone = end.zone;
-  } else if (isBuiltinIanaZone(start.zone) && isBuiltinSystemZone(end.zone)) {
-    ianaZone = start.zone;
-    sysZone = end.zone;
-  } else {
+  const startCanonical = getBuiltinCanonicalZoneName(start.zone);
+  if (startCanonical === null) {
     return false;
   }
-  const sysName = sysZone.name;
-  if (typeof sysName !== "string" || sysName.length === 0 || sysName === "Etc/Unknown") {
+  const endCanonical = getBuiltinCanonicalZoneName(end.zone);
+  if (endCanonical === null || startCanonical !== endCanonical) {
     return false;
   }
-  if (sysName !== ianaZone.zoneName) {
-    return false;
-  }
-  return start.zone.offset(end.ts) === end.o && end.zone.offset(start.ts) === start.o;
+  return (
+    safeZoneOffset(start.zone, end.ts) === end.o && safeZoneOffset(end.zone, start.ts) === start.o
+  );
 }
 
 function diffRelative(start, end, opts) {
@@ -1048,8 +1041,10 @@ function diffRelative(start, end, opts) {
               const zone = earlier.zone;
               let count;
               if (normalizedUnit === "seconds") {
-                if (zone.isUniversal || isBuiltinTzdbZone(zone)) {
+                if (isBuiltinTzdbZone(zone)) {
                   count = Math.floor(lastTs / 1000) - Math.floor(firstTs / 1000) + 1;
+                } else if (zone.isUniversal) {
+                  count = singleOffsetCount(firstTs, lastTs, earlier.o, 1000);
                 } else {
                   count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, 1000);
                 }
@@ -3122,20 +3117,10 @@ export default class DateTime {
           return false;
         }
         // On a DST fall-back fold (including equivalent zones such as SystemZone vs IANAZone
-        // for the same local timezone), two instants sharing wall-clock fields but differing
+        // and IANA/CLDR zone aliases), two instants sharing wall-clock fields but differing
         // in offset belong to distinct sub-day slots (e.g. 01:30-04 vs 01:30-05).
-        if (this.o !== otherDateTime.o) {
-          if (this.zone.equals(otherDateTime.zone)) {
-            return false;
-          }
-          if (
-            !this.zone.isUniversal &&
-            !otherDateTime.zone.isUniversal &&
-            this.zone.offset(otherDateTime.ts) === otherDateTime.o &&
-            otherDateTime.zone.offset(this.ts) === this.o
-          ) {
-            return false;
-          }
+        if (this.o !== otherDateTime.o && sameEffectiveZone(this, otherDateTime)) {
+          return false;
         }
         return true;
       }

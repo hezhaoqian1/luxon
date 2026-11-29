@@ -10,10 +10,12 @@ const HISTORICAL_START = Date.UTC(1840, 0, 1);
 const FUTURE_BASE = Date.UTC(2100, 0, 1);
 const GREGORIAN_400Y_MS = 146097 * DAY_MS;
 const MAX_PERIODIC_CACHE_SIZE = 1024;
+const MAX_CANONICAL_ZONE_CACHE_SIZE = 512;
 // Last sub-minute offset in IANA tzdb ended in 1972 (Africa/Monrovia).
 export const SUBMINUTE_OFFSET_CUTOFF_TS = 94694400000; // 1973-01-01T00:00:00.000Z
 
 const periodicSubdayCache = new Map();
+const canonicalZoneCache = new Map();
 const builtinIanaNames = new WeakMap();
 const builtinSystemInstances = new WeakSet();
 let builtinIanaSpec = null;
@@ -152,10 +154,6 @@ export function isBuiltinIanaZone(zone) {
   return getBuiltinTzdbZoneKind(zone) === "iana";
 }
 
-export function isBuiltinSystemZone(zone) {
-  return getBuiltinTzdbZoneKind(zone) === "system";
-}
-
 function getPeriodicCacheKey(zone, zoneKind, unitMs) {
   const name = zoneKind === "iana" ? zone.zoneName : zone.name;
   if (typeof name !== "string" || name.length === 0) {
@@ -167,8 +165,46 @@ function getPeriodicCacheKey(zone, zoneKind, unitMs) {
   return `${zoneKind}|${name}|${unitMs}`;
 }
 
+function canonicalizeZoneName(name) {
+  if (typeof name !== "string" || name.length === 0 || name === "Etc/Unknown") {
+    return null;
+  }
+  const cached = canonicalZoneCache.get(name);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let canonical = null;
+  try {
+    const opts = Object.create(null);
+    opts.timeZone = name;
+    const resolved = new Intl.DateTimeFormat("en-US", opts).resolvedOptions().timeZone;
+    if (typeof resolved === "string" && resolved.length > 0 && resolved !== "Etc/Unknown") {
+      canonical = resolved;
+    }
+  } catch (err) {
+    canonical = null;
+  }
+  if (canonical !== null) {
+    if (canonicalZoneCache.size >= MAX_CANONICAL_ZONE_CACHE_SIZE) {
+      canonicalZoneCache.clear();
+    }
+    canonicalZoneCache.set(name, canonical);
+  }
+  return canonical;
+}
+
+export function getBuiltinCanonicalZoneName(zone) {
+  const kind = getBuiltinTzdbZoneKind(zone);
+  if (kind === null) {
+    return null;
+  }
+  const rawName = kind === "iana" ? zone.zoneName : zone.name;
+  return canonicalizeZoneName(rawName);
+}
+
 export function resetSubdayCache() {
   periodicSubdayCache.clear();
+  canonicalZoneCache.clear();
 }
 
 export function safeZoneOffset(zone, ts) {

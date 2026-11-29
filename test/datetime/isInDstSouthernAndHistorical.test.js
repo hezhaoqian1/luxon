@@ -420,13 +420,24 @@ describe("DateTime#isInDST Southern Hemisphere, Ramadan, and historical transiti
 
     // +-MAX_DATE boundaries with Settings.throwOnInvalid = true
     withThrowOnInvalid(true, () => {
-      for (const zone of ["America/New_York", "Pacific/Kiritimati", "Australia/Lord_Howe"]) {
-        for (const ts of [-MAX_DATE + DAY_MS, MAX_DATE - DAY_MS]) {
-          const dt = DateTime.fromMillis(ts, { zone });
-          expect(dt.isValid).toBe(true);
-          expect(() => dt.isInDST).not.toThrow();
-          expect(dt.isInDST).toBe(false);
-        }
+      for (const [zone, expectedMin, expectedMax] of [
+        // -MAX_DATE + 1d is -271821-04-21 (pre-DST LMT/standard for all zones)
+        // +MAX_DATE - 1d is +275760-09-12 (EDT in NY, standard winter in Lord Howe, no DST in Kiritimati)
+        ["America/New_York", false, true],
+        ["Pacific/Kiritimati", false, false],
+        ["Australia/Lord_Howe", false, false],
+        ["Europe/London", false, true],
+        ["America/Santiago", false, true],
+      ]) {
+        const dtMin = DateTime.fromMillis(-MAX_DATE + DAY_MS, { zone });
+        expect(dtMin.isValid).toBe(true);
+        expect(() => dtMin.isInDST).not.toThrow();
+        expect(dtMin.isInDST).toBe(expectedMin);
+
+        const dtMax = DateTime.fromMillis(MAX_DATE - DAY_MS, { zone });
+        expect(dtMax.isValid).toBe(true);
+        expect(() => dtMax.isInDST).not.toThrow();
+        expect(dtMax.isInDST).toBe(expectedMax);
       }
     });
 
@@ -523,5 +534,100 @@ describe("DateTime#isInDST Southern Hemisphere, Ramadan, and historical transiti
       expect(coldLate).toBe(false);
       expect(warmLate).toBe(coldLate);
     }
+  });
+
+  test("handles ascending Double Summer Time legs, permanent downward standard-time shifts, and +MAX_DATE summer DST accurately", () => {
+    // 1. Ascending Double Summer Time legs must match descending legs (true, both cold and warm)
+    for (const [zone, winterIso, ascDstIso, doubleDstIso, descDstIso] of [
+      [
+        "Europe/London",
+        "1947-01-15T12:00:00",
+        "1947-04-01T12:00:00",
+        "1947-06-15T12:00:00",
+        "1947-09-01T12:00:00",
+      ],
+      [
+        "Europe/Berlin",
+        "1947-01-15T12:00:00",
+        "1947-04-20T12:00:00",
+        "1947-05-20T12:00:00",
+        "1947-08-01T12:00:00",
+      ],
+      [
+        "Europe/Lisbon",
+        "1942-01-15T12:00:00",
+        "1942-04-01T12:00:00",
+        "1942-06-15T12:00:00",
+        "1942-09-01T12:00:00",
+      ],
+      [
+        "Europe/Berlin",
+        "1945-01-15T12:00:00",
+        "1945-05-01T12:00:00",
+        "1945-07-15T12:00:00",
+        "1945-10-15T12:00:00",
+      ],
+      [
+        "Europe/Moscow",
+        "1921-01-15T12:00:00",
+        "1921-03-01T12:00:00",
+        "1921-06-15T12:00:00",
+        "1921-09-15T12:00:00",
+      ],
+    ]) {
+      Settings.resetCaches();
+      expect(DateTime.fromISO(winterIso, { zone }).isInDST).toBe(false);
+      expect(DateTime.fromISO(ascDstIso, { zone }).isInDST).toBe(true);
+      expect(DateTime.fromISO(doubleDstIso, { zone }).isInDST).toBe(true);
+      expect(DateTime.fromISO(descDstIso, { zone }).isInDST).toBe(true);
+
+      // Cold query directly on the ascending leg, then warm re-query
+      Settings.resetCaches();
+      expect(DateTime.fromISO(ascDstIso, { zone }).isInDST).toBe(true);
+      expect(DateTime.fromISO(ascDstIso, { zone }).plus({ days: 2 }).isInDST).toBe(true);
+    }
+
+    // 2. Permanent downward standard-time shifts are NOT DST (Asia/Tehran 1978, America/Goose_Bay 1965),
+    // while descending Double Summer Time without return to the intermediate level IS DST (Europe/Moscow 1919)
+    for (const [zone, iso, expected] of [
+      ["Asia/Tehran", "1978-06-15T12:00:00", true],
+      ["Asia/Tehran", "1978-09-15T12:00:00", false],
+      ["America/Goose_Bay", "1965-11-15T12:00:00", false],
+      ["Europe/Moscow", "1919-07-15T12:00:00", true],
+    ]) {
+      Settings.resetCaches();
+      expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      // Warm cache must agree with cold
+      expect(DateTime.fromISO(iso, { zone }).plus({ days: 1 }).isInDST).toBe(expected);
+    }
+
+    // 3. Summer of year 275760 near +MAX_DATE must return true for Northern DST and early-Sept Southern DST
+    for (const [zone, obj, expected] of [
+      ["America/New_York", { year: 275760, month: 7, day: 15, hour: 12 }, true],
+      ["America/New_York", { year: 275760, month: 1, day: 15, hour: 12 }, false],
+      ["Europe/London", { year: 275760, month: 7, day: 15, hour: 12 }, true],
+      ["Europe/London", { year: 275760, month: 1, day: 15, hour: 12 }, false],
+      ["America/Santiago", { year: 275760, month: 9, day: 12, hour: 12 }, true],
+      ["America/Santiago", { year: 275760, month: 7, day: 15, hour: 12 }, false],
+      ["Pacific/Easter", { year: 275760, month: 9, day: 12, hour: 12 }, true],
+      ["Antarctica/Troll", { year: 275760, month: 7, day: 15, hour: 12 }, true],
+      ["Australia/Sydney", { year: 275760, month: 1, day: 15, hour: 12 }, true],
+      ["Australia/Sydney", { year: 275760, month: 7, day: 15, hour: 12 }, false],
+    ]) {
+      Settings.resetCaches();
+      const dt = DateTime.fromObject(obj, { zone });
+      expect(dt.isValid).toBe(true);
+      expect(dt.isInDST).toBe(expected);
+      // Warm query
+      expect(dt.plus({ hours: 1 }).isInDST).toBe(expected);
+    }
+
+    // SystemZone (America/New_York in Jest) near +MAX_DATE also projects cleanly
+    const sysSummerMax = DateTime.fromObject({ year: 275760, month: 7, day: 15, hour: 12 });
+    expect(sysSummerMax.isValid).toBe(true);
+    expect(sysSummerMax.isInDST).toBe(true);
+    const sysWinterMax = DateTime.fromObject({ year: 275760, month: 1, day: 15, hour: 12 });
+    expect(sysWinterMax.isValid).toBe(true);
+    expect(sysWinterMax.isInDST).toBe(false);
   });
 });

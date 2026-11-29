@@ -1129,6 +1129,7 @@ const DST_STAIR_SPAN_MS = 400 * DAY_MS;
 const DST_HALF_SPAN_MS = 175 * DAY_MS;
 const DST_PROBE_STEP_MS = 5 * DAY_MS;
 const DST_STAIR_SHORT_MS = 240 * DAY_MS;
+const GREGORIAN_400Y_MS = 146097 * DAY_MS;
 const DST_CACHE_MAX_ZONES = 512;
 const DST_CACHE_MAX_SEGMENTS_PER_ZONE = 8;
 const dstSegmentCache = new Map();
@@ -1249,6 +1250,13 @@ function computeIsInDST(zone, ts, o) {
       ts = truncated;
     }
   }
+  if (
+    ts >= MAX_DATE - 2 * DST_MAX_SPAN_MS &&
+    isBuiltinTzdbZone(zone) &&
+    zone.offset(ts - GREGORIAN_400Y_MS) === o
+  ) {
+    ts -= GREGORIAN_400Y_MS;
+  }
   const canCache =
     isBuiltinIanaZone(zone) &&
     Number.isInteger(ts) &&
@@ -1280,21 +1288,38 @@ function computeIsInDST(zone, ts, o) {
   }
 
   if (next.offset > o) {
-    if (next.offset - o >= 720) {
-      const prev = findOffsetTransition(zone, ts, o, -1, DST_MAX_SPAN_MS);
-      if (prev && prev.offset < o) {
-        const next2 = findOffsetTransition(zone, next.ts, next.offset, 1, DST_MAX_SPAN_MS);
-        const isDST = Boolean(
-          next2 && next2.offset < next.offset && next2.ts - prev.ts < DST_MAX_SPAN_MS
-        );
-        if (canCache) {
-          cacheDstSegment(cacheKey, prev.ts, next.ts, o, isDST);
+    const prev = findOffsetTransition(zone, ts, o, -1, DST_MAX_SPAN_MS - (next.ts - ts));
+    if (prev && prev.offset < o) {
+      const next2 = findOffsetTransition(
+        zone,
+        next.ts,
+        next.offset,
+        1,
+        DST_MAX_SPAN_MS - (next.ts - prev.ts)
+      );
+      let isDST = false;
+      if (next2 && next2.offset < next.offset && next2.ts - prev.ts < DST_MAX_SPAN_MS) {
+        if (next.offset - o >= 720 || next2.offset < o) {
+          isDST = true;
+        } else {
+          const next3 = findOffsetTransition(
+            zone,
+            next2.ts,
+            next2.offset,
+            1,
+            DST_MAX_SPAN_MS - (next2.ts - prev.ts)
+          );
+          isDST = Boolean(next3 && next3.offset < o && next3.ts - prev.ts < DST_MAX_SPAN_MS);
         }
-        return isDST;
       }
+      if (canCache) {
+        cacheDstSegment(cacheKey, prev.ts, next.ts, o, isDST);
+      }
+      return isDST;
     }
-    if (canCache && next.offset - o < 720) {
-      cacheDstSegment(cacheKey, ts, next.ts, o, false);
+    if (canCache) {
+      const safeStart = prev ? prev.ts : next.ts - DST_MAX_SPAN_MS;
+      cacheDstSegment(cacheKey, safeStart, next.ts, o, false);
     }
     return false;
   }
@@ -1323,19 +1348,40 @@ function computeIsInDST(zone, ts, o) {
   }
 
   const next2 = findOffsetTransition(zone, next.ts, next.offset, 1, DST_MAX_SPAN_MS);
-  if (!next2 || next2.offset <= next.offset) {
-    if (canCache) {
-      cacheDstSegment(cacheKey, prev.ts, next.ts, o, false);
+  const valleyLen = next2 ? next2.ts - next.ts : DST_MAX_SPAN_MS;
+  if (!next2 || next2.offset !== o || valleyLen >= DST_MAX_SPAN_MS) {
+    let isDST = false;
+    if (
+      next.ts - prev.ts < DST_STAIR_SHORT_MS &&
+      prev.ts > -MAX_DATE &&
+      zone.offset(prev.ts - 1) === prev.offset
+    ) {
+      const prev2 = findOffsetTransition(
+        zone,
+        prev.ts - 1,
+        prev.offset,
+        -1,
+        DST_MAX_SPAN_MS - (next.ts - prev.ts)
+      );
+      if (prev2 && prev2.offset < prev.offset && next.ts - prev2.ts < DST_MAX_SPAN_MS) {
+        if (prev2.offset < o) {
+          isDST = true;
+        } else if (prev2.ts > -MAX_DATE && zone.offset(prev2.ts - 1) === prev2.offset) {
+          const prev3 = findOffsetTransition(
+            zone,
+            prev2.ts - 1,
+            prev2.offset,
+            -1,
+            DST_MAX_SPAN_MS - (next.ts - prev2.ts)
+          );
+          isDST = Boolean(prev3 && prev3.offset < o && next.ts - prev3.ts < DST_MAX_SPAN_MS);
+        }
+      }
     }
-    return false;
-  }
-
-  const valleyLen = next2.ts - next.ts;
-  if (valleyLen >= DST_MAX_SPAN_MS) {
     if (canCache) {
-      cacheDstSegment(cacheKey, prev.ts, next.ts, o, false);
+      cacheDstSegment(cacheKey, prev.ts, next.ts, o, isDST);
     }
-    return false;
+    return isDST;
   }
 
   if (next.ts - prev.ts < DST_STAIR_SHORT_MS) {

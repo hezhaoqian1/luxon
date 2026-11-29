@@ -329,6 +329,39 @@ describe("Interval.fromISO reduced-precision end inheritance across DST and offs
           );
           expect(utcNyPair.length("hours")).toBe(1);
 
+          // RFC 9557 Z[IANA] start + +00:00 / -00:00 fixed-offset end preserves written UTC date (matching Z)
+          const utcTokyoPlusZero = Interval.fromISO(
+            "2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00+00:00",
+            { setZone: true }
+          );
+          expect(utcTokyoPlusZero.isValid).toBe(true);
+          expect(utcTokyoPlusZero.end.toISO()).toBe("2024-12-31T23:30:00.000Z");
+          expect(utcTokyoPlusZero.length("hours")).toBe(1);
+
+          const utcTokyoMinusZero = Interval.fromISO(
+            "2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00-00:00",
+            { setZone: true }
+          );
+          expect(utcTokyoMinusZero.isValid).toBe(true);
+          expect(utcTokyoMinusZero.end.toISO()).toBe("2024-12-31T23:30:00.000Z");
+          expect(utcTokyoMinusZero.length("hours")).toBe(1);
+
+          const utcNyPlusZero = Interval.fromISO(
+            "2020-01-01T01:00:00Z[America/New_York]/05:00:00+00:00",
+            { setZone: true }
+          );
+          expect(utcNyPlusZero.isValid).toBe(true);
+          expect(utcNyPlusZero.end.toISO()).toBe("2020-01-01T05:00:00.000Z");
+          expect(utcNyPlusZero.length("hours")).toBe(4);
+
+          const utcNyDayPlusZero = Interval.fromISO(
+            "2020-01-01T01:00:00Z[America/New_York]/02T05:00:00+00:00",
+            { setZone: true }
+          );
+          expect(utcNyDayPlusZero.isValid).toBe(true);
+          expect(utcNyDayPlusZero.end.toISO()).toBe("2020-01-02T05:00:00.000Z");
+          expect(utcNyDayPlusZero.length("hours")).toBe(28);
+
           // RFC 9557 Z[IANA] start + zoneless local time end uses start's projected local date
           const utcTokyoLocalEnd = Interval.fromISO("2024-12-31T22:30:00Z[Asia/Tokyo]/08:30:00", {
             setZone: true,
@@ -338,6 +371,17 @@ describe("Interval.fromISO reduced-precision end inheritance across DST and offs
             "2025-01-01T08:30:00.000+09:00[Asia/Tokyo]"
           );
           expect(utcTokyoLocalEnd.length("hours")).toBe(1);
+
+          // RFC 9557 Z[IANA] start + +00:00[IANA] wall-clock end still uses start's projected IANA local date
+          const utcTokyoIanaEnd = Interval.fromISO(
+            "2024-12-31T22:30:00Z[Asia/Tokyo]/08:30:00+00:00[Asia/Tokyo]",
+            { setZone: true }
+          );
+          expect(utcTokyoIanaEnd.isValid).toBe(true);
+          expect(utcTokyoIanaEnd.end.toISO({ extendedZone: true })).toBe(
+            "2025-01-01T08:30:00.000+09:00[Asia/Tokyo]"
+          );
+          expect(utcTokyoIanaEnd.length("hours")).toBe(1);
 
           // Duration-first form continues to parse unaffected
           const durFirst = Interval.fromISO("PT1H/2024-11-03T00:45:00-05:00", { setZone: true });

@@ -224,8 +224,11 @@ export default class Interval {
       let end, endIsValid;
       try {
         const [vals, parsedZone, specificOffset, isUTC] = parseISOIntervalEnd(e);
+        const endIsUTC = Boolean(
+          isUTC || (specificOffset === 0 && parsedZone && parsedZone.type === "fixed")
+        );
         const overrideNowObj = startIsValid
-          ? startIsUTC && isUTC && start.offset !== 0
+          ? startIsUTC && endIsUTC && start.offset !== 0
             ? start.toUTC().c
             : start.c
           : null;

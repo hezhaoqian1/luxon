@@ -293,6 +293,38 @@ try {
 
   process.env.TZ = "Asia/Tokyo";
   assert.strictEqual(DateTime.fromMillis(TS1, { locale: "fr-FR" }).toFormat("MMMM"), "février");
+
+  // 5. UTC vs Etc/GMT aliases (same resolvedOptions().timeZone === "UTC", distinct zone names!)
+  Settings.resetCaches();
+  for (const tz of ["UTC", "Etc/GMT", "UTC", "Etc/GMT+0", "Etc/UTC", "Greenwich"]) {
+    process.env.TZ = tz;
+    const jsDate = new Date(TS1);
+    const jsEnd = new Date(TS1 + 2 * 3600 * 1000);
+    const dtAlias = DateTime.fromMillis(TS1, { locale: "en-US" });
+    for (const opts of [
+      DateTime.DATETIME_FULL,
+      { dateStyle: "full", timeStyle: "full" },
+      { timeZoneName: "short" },
+      { timeZoneName: "long" },
+    ]) {
+      assert.strictEqual(
+        dtAlias.toLocaleString(opts),
+        new Intl.DateTimeFormat("en-US", opts).format(jsDate)
+      );
+    }
+    assert.deepStrictEqual(
+      dtAlias.toLocaleParts(DateTime.DATETIME_FULL),
+      new Intl.DateTimeFormat("en-US", DateTime.DATETIME_FULL).formatToParts(jsDate)
+    );
+    assert.strictEqual(
+      dtAlias.toFormat("ffff"),
+      new Intl.DateTimeFormat("en-US", DateTime.DATETIME_HUGE).format(jsDate)
+    );
+    assert.strictEqual(
+      Interval.after(dtAlias, { hours: 2 }).toLocaleString(DateTime.DATETIME_FULL),
+      new Intl.DateTimeFormat("en-US", DateTime.DATETIME_FULL).formatRange(jsDate, jsEnd)
+    );
+  }
 } finally {
   if (hadTZ) {
     process.env.TZ = oldTZ;
@@ -372,7 +404,7 @@ describe("SystemZone intlDTCache isolation across runtime process.env.TZ switche
             expect(dtSys.toLocaleString(DateTime.DATETIME_SHORT)).toBe(expectedSys);
             expect(dtfSpy).toHaveBeenCalledTimes(3);
 
-            // Deleting process.env.TZ exercises the unset-TZ toTimeString() guard branch
+            // Deleting process.env.TZ triggers a fresh system TZ check without allocating a new DTF when unchanged
             delete process.env.TZ;
             expect(dtSys.toLocaleString(DateTime.DATETIME_SHORT)).toBe(expectedSys);
             expect(dtfSpy).toHaveBeenCalledTimes(4);

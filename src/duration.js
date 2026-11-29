@@ -150,6 +150,31 @@ function isValidConversionFactor(conv) {
   return Number.isFinite(conv) && conv > 0;
 }
 
+function twoSumInexact(a, b, sum) {
+  const v = sum - a;
+  return a - (sum - v) + (b - v) !== 0;
+}
+
+function isExactInputValue(v) {
+  return Number.isSafeInteger(v) || (Math.abs(v) <= 4294967296 && Number.isInteger(v * 1024));
+}
+
+function isExactScaledInteger(av, factor, converted) {
+  if (!Number.isSafeInteger(converted)) {
+    return false;
+  }
+  if (Number.isSafeInteger(av) && Number.isInteger(factor)) {
+    return true;
+  }
+  if (
+    !(Math.abs(av) <= 4294967296 && Number.isInteger(av * 1024) && Number.isSafeInteger(factor))
+  ) {
+    return false;
+  }
+  const fracNum = (av - Math.trunc(av)) * 1024;
+  return (fracNum * (factor % 1024)) % 1024 === 0;
+}
+
 function snapFloatingPointWithScale(val, scale) {
   if (!(Number.isFinite(scale) && scale > 0)) {
     return snapFloatingPoint(val);
@@ -858,7 +883,8 @@ export default class Duration {
     // Pass 1: Build up the target units largest to smallest.
     let prevUnit;
     let lastUnitTotal = 0;
-    let sumAbsInLastUnit = 0;
+    let lastUnitTotalErrScale = 0;
+    let ownFracErrScale = 0;
     let convertedAbsInLastUnit = 0;
     let lastUnitTouchedByConversion = false;
     const touchedByConversion = Object.create(null);
@@ -869,8 +895,21 @@ export default class Duration {
       if (prevUnit) {
         const factor = matrix[prevUnit] && matrix[prevUnit][k];
         if (isValidConversionFactor(factor)) {
-          lastUnitTotal *= factor;
-          sumAbsInLastUnit *= factor;
+          const nextTotal = lastUnitTotal * factor;
+          if (
+            lastUnitTotalErrScale === 0 &&
+            Number.isInteger(factor) &&
+            Number.isSafeInteger(nextTotal)
+          ) {
+            lastUnitTotal = nextTotal;
+          } else {
+            lastUnitTotalErrScale =
+              lastUnitTotalErrScale === 0
+                ? Math.abs(nextTotal)
+                : lastUnitTotalErrScale * Math.abs(factor);
+            lastUnitTotal = nextTotal;
+          }
+          ownFracErrScale *= factor;
           convertedAbsInLastUnit *= factor;
         }
       }
@@ -882,7 +921,14 @@ export default class Duration {
         const av = accumulated[ak];
         if (av === 0) continue;
         if (ak === k) {
-          own += av;
+          if (Number.isFinite(av) && !isExactInputValue(av)) {
+            ownFracErrScale += Math.abs(av);
+          }
+          const nextOwn = own + av;
+          if (Number.isFinite(nextOwn) && twoSumInexact(own, av, nextOwn)) {
+            ownFracErrScale += Math.abs(own) + Math.abs(av);
+          }
+          own = nextOwn;
           if (touchedByConversion[k]) {
             didConvert = true;
           }
@@ -890,12 +936,14 @@ export default class Duration {
           const factor = matrix[ak] && matrix[ak][k];
           if (isValidConversionFactor(factor) && Number.isFinite(av)) {
             const converted = factor * av;
-            own += converted;
+            const nextOwn = own + converted;
+            if (Number.isFinite(nextOwn) && twoSumInexact(own, converted, nextOwn)) {
+              ownFracErrScale += Math.abs(own) + Math.abs(converted);
+            }
+            own = nextOwn;
             accumulated[ak] = 0;
             didConvert = true;
-            if (
-              !(Number.isInteger(av) && Number.isInteger(factor) && Number.isSafeInteger(converted))
-            ) {
+            if (!isExactScaledInteger(av, factor, converted)) {
               convertedAbsInLastUnit += Math.abs(converted);
             }
           }
@@ -910,11 +958,17 @@ export default class Duration {
             ) {
               const sub = toConvert * conv;
               accumulated[ak] -= sub;
-              own += toConvert;
+              const nextOwn = own + toConvert;
+              if (Number.isFinite(nextOwn) && twoSumInexact(own, toConvert, nextOwn)) {
+                ownFracErrScale += Math.abs(own) + Math.abs(toConvert);
+              }
+              own = nextOwn;
               didConvert = true;
               if (!(Number.isInteger(conv) && Number.isSafeInteger(sub))) {
                 convertedAbsInLastUnit += Math.abs(toConvert);
                 touchedByConversion[ak] = true;
+              } else if (!isExactInputValue(av)) {
+                ownFracErrScale += Math.abs(toConvert);
               }
             }
           }
@@ -932,13 +986,25 @@ export default class Duration {
         accumulated[k] = own % 1;
         const truncOwn = Math.trunc(own);
         built[k] = truncOwn;
-        lastUnitTotal += truncOwn;
-        sumAbsInLastUnit += Math.abs(truncOwn);
+        const nextTotal = lastUnitTotal + truncOwn;
+        if (
+          lastUnitTotalErrScale === 0 &&
+          Number.isSafeInteger(truncOwn) &&
+          Number.isSafeInteger(nextTotal)
+        ) {
+          lastUnitTotal = nextTotal;
+        } else {
+          lastUnitTotalErrScale =
+            lastUnitTotalErrScale === 0
+              ? Math.abs(lastUnitTotal) + Math.abs(truncOwn)
+              : lastUnitTotalErrScale + Math.abs(truncOwn);
+          lastUnitTotal = nextTotal;
+        }
       } else {
         accumulated[k] = 0;
         built[k] = own;
         lastUnitTotal += own;
-        sumAbsInLastUnit = Infinity;
+        lastUnitTotalErrScale = Infinity;
       }
     }
 
@@ -959,8 +1025,20 @@ export default class Duration {
           convertedAbsInLastUnit += Math.abs(toAdd);
         }
         built[lastUnit] += toAdd;
-        lastUnitTotal += toAdd;
-        sumAbsInLastUnit += Math.abs(toAdd);
+        const nextTotal = lastUnitTotal + toAdd;
+        if (
+          lastUnitTotalErrScale === 0 &&
+          Number.isSafeInteger(toAdd) &&
+          Number.isSafeInteger(nextTotal)
+        ) {
+          lastUnitTotal = nextTotal;
+        } else {
+          lastUnitTotalErrScale =
+            lastUnitTotalErrScale === 0
+              ? Math.abs(lastUnitTotal) + Math.abs(toAdd)
+              : lastUnitTotalErrScale + Math.abs(toAdd);
+          lastUnitTotal = nextTotal;
+        }
       }
     }
 
@@ -975,12 +1053,13 @@ export default class Duration {
       return clone(this, { values: built }, true);
     }
 
-    // Exact-zero cancellation check
+    // Exact-zero cancellation check: only apply fuzzy tolerance on inexact/floating-point error scale
+    const zeroErrorScale = Math.max(lastUnitTotalErrScale, convertedAbsInLastUnit, ownFracErrScale);
     const isZeroTotal =
       lastUnitTotal === 0 ||
-      (Number.isFinite(sumAbsInLastUnit) &&
-        sumAbsInLastUnit > 0 &&
-        Math.abs(lastUnitTotal) <= 4 * Number.EPSILON * sumAbsInLastUnit);
+      (Number.isFinite(zeroErrorScale) &&
+        zeroErrorScale > 0 &&
+        Math.abs(lastUnitTotal) <= 4 * Number.EPSILON * zeroErrorScale);
 
     if (isZeroTotal) {
       for (let p = 0; p < targetUnits.length; p++) {

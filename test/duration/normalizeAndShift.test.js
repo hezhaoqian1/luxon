@@ -329,6 +329,226 @@ describe("Duration normalize/shiftTo/rescale convergence and -0 cleanup (A2)", (
           expect(dupOrder.toObject()).toEqual({ hours: 1, minutes: 1, seconds: 1 });
         });
       });
+
+      test("preserves exact safe-integer and small built-in remainders while still cancelling floating-point zero drift", () => {
+        withFrozenNow(nowTs, () => {
+          // Exact safe-integer cancellation difference must not be wiped to 0 by fuzzy zero tolerance
+          const exactOne = Duration.fromObject(
+            { years: 1, milliseconds: -(1e15 - 1) },
+            { matrix: { years: { milliseconds: 1e15 } } }
+          ).normalize();
+          assertNormalizedInvariants(exactOne);
+          expect(exactOne.toObject()).toEqual({ years: 0, milliseconds: 1 });
+          expect(exactOne.toMillis()).toBe(1);
+
+          const exactNegOne = Duration.fromObject(
+            { years: -1, milliseconds: 1e15 - 1 },
+            { matrix: { years: { milliseconds: 1e15 } } }
+          ).normalize();
+          assertNormalizedInvariants(exactNegOne);
+          expect(exactNegOne.toObject()).toEqual({ years: 0, milliseconds: -1 });
+          expect(exactNegOne.toMillis()).toBe(-1);
+
+          // Exact safe-integer zero still cancels to 0
+          const exactZero = Duration.fromObject(
+            { years: 1, milliseconds: -1e15 },
+            { matrix: { years: { milliseconds: 1e15 } } }
+          ).normalize();
+          assertNormalizedInvariants(exactZero);
+          expect(exactZero.toObject()).toEqual({ years: 0, milliseconds: 0 });
+
+          // Built-in casual matrix: exact higher-unit integers must not inflate tolerance and wipe 0.00005 ms
+          const casualSmallRem = Duration.fromObject({
+            years: 1,
+            days: -364,
+            hours: -23,
+            minutes: -59,
+            seconds: -59,
+            milliseconds: -999.99995,
+          }).normalize();
+          assertNormalizedInvariants(casualSmallRem);
+          expect(casualSmallRem.years).toBe(0);
+          expect(casualSmallRem.days).toBe(0);
+          expect(casualSmallRem.hours).toBe(0);
+          expect(casualSmallRem.minutes).toBe(0);
+          expect(casualSmallRem.seconds).toBe(0);
+          expect(casualSmallRem.milliseconds).toBeCloseTo(0.00005, 10);
+          expect(casualSmallRem.milliseconds).toBeGreaterThan(0);
+
+          // Negative mirror of built-in casual remainder
+          const casualSmallRemNeg = Duration.fromObject({
+            years: -1,
+            days: 364,
+            hours: 23,
+            minutes: 59,
+            seconds: 59,
+            milliseconds: 999.99995,
+          }).normalize();
+          assertNormalizedInvariants(casualSmallRemNeg);
+          expect(casualSmallRemNeg.milliseconds).toBeCloseTo(-0.00005, 10);
+          expect(casualSmallRemNeg.milliseconds).toBeLessThan(0);
+
+          // Large exact higher-unit cancellation plus tiny positive remainder preserves the remainder
+          const hugeExactPlusTiny = Duration.fromObject({
+            years: 1000,
+            days: -365000,
+            milliseconds: 1e-12,
+          }).normalize();
+          assertNormalizedInvariants(hugeExactPlusTiny);
+          expect(hugeExactPlusTiny.years).toBe(0);
+          expect(hugeExactPlusTiny.days).toBe(0);
+          expect(hugeExactPlusTiny.milliseconds).toBeCloseTo(1e-12, 18);
+          expect(hugeExactPlusTiny.milliseconds).toBeGreaterThan(0);
+
+          // Fractional higher-unit values must not poison exact-integer error tracking for subsequent units
+          const fracHalfDayRem = Duration.fromObject({
+            years: 1,
+            days: -364.5,
+            hours: -11,
+            minutes: -59,
+            seconds: -59,
+            milliseconds: -999.99995,
+          }).normalize();
+          assertNormalizedInvariants(fracHalfDayRem);
+          expect(fracHalfDayRem.milliseconds).toBeCloseTo(0.00005, 10);
+          expect(fracHalfDayRem.milliseconds).toBeGreaterThan(0);
+
+          const fracHalfDaySimple = Duration.fromObject({
+            years: 1,
+            days: -364.5,
+            hours: -12,
+            milliseconds: 0.00005,
+          }).normalize();
+          assertNormalizedInvariants(fracHalfDaySimple);
+          expect(fracHalfDaySimple.milliseconds).toBeCloseTo(0.00005, 10);
+
+          const sparseDyadicRem = Duration.fromObject(
+            { years: 2, days: 0.5, hours: -(2e11 + 5000), milliseconds: 1 },
+            { matrix: { years: { days: 1e7 }, days: { hours: 1e4 }, hours: { milliseconds: 1e4 } } }
+          ).normalize();
+          assertNormalizedInvariants(sparseDyadicRem);
+          expect(sparseDyadicRem.toObject()).toEqual({
+            years: 0,
+            days: 0,
+            hours: 0,
+            milliseconds: 1,
+          });
+
+          const dyadicCustomRem = Duration.fromObject(
+            { years: 1, days: -(1e7 - 0.5), milliseconds: -(0.5e8 - 1) },
+            { matrix: { years: { days: 1e7, milliseconds: 1e15 }, days: { milliseconds: 1e8 } } }
+          ).normalize();
+          assertNormalizedInvariants(dyadicCustomRem);
+          expect(dyadicCustomRem.toObject()).toEqual({ years: 0, days: 0, milliseconds: 1 });
+
+          const twoUnitCasualRem = Duration.fromObject({
+            years: 1,
+            milliseconds: -31535999999.99995,
+          }).normalize();
+          assertNormalizedInvariants(twoUnitCasualRem);
+          expect(twoUnitCasualRem.years).toBe(0);
+          expect(twoUnitCasualRem.milliseconds).toBeCloseTo(0.0000496, 6);
+          expect(twoUnitCasualRem.milliseconds).toBeGreaterThan(0);
+
+          // Exact dyadic fractional higher units (.5) must not inflate tolerance on normalize or shiftTo
+          const exactHalfDayTiny = Duration.fromObject({
+            years: 1,
+            days: -364.5,
+            hours: -12,
+            milliseconds: 0.00002,
+          }).normalize();
+          assertNormalizedInvariants(exactHalfDayTiny);
+          expect(exactHalfDayTiny.milliseconds).toBeCloseTo(0.00002, 10);
+
+          const exactHalfDayLarge = Duration.fromObject({
+            days: 36500000.5,
+            hours: -876000012,
+            milliseconds: 1,
+          }).normalize();
+          assertNormalizedInvariants(exactHalfDayLarge);
+          expect(exactHalfDayLarge.toObject()).toEqual({ days: 0, hours: 0, milliseconds: 1 });
+
+          const exactHalfYearTwoSec = Duration.fromObject({
+            years: 1e8 + 0.5,
+            days: -(365e8 + 182),
+            hours: -12,
+            milliseconds: 2000,
+          }).normalize();
+          assertNormalizedInvariants(exactHalfYearTwoSec);
+          expect(exactHalfYearTwoSec.milliseconds).toBe(2000);
+
+          const exactDyadicShiftTo = Duration.fromObject({
+            years: 2,
+            days: -729.5,
+            hours: -12,
+            milliseconds: 0.00005,
+          }).shiftTo("hours", "milliseconds");
+          assertNormalizedInvariants(exactDyadicShiftTo);
+          expect(exactDyadicShiftTo.hours).toBe(0);
+          expect(exactDyadicShiftTo.milliseconds).toBeCloseTo(0.00005, 10);
+
+          // Genuine floating-point zero drift in longterm & fractional inputs (including up-converted fractions) must still cancel cleanly to 0
+          const longTermZero = Duration.fromObject(
+            { years: 1, weeks: -52, days: -1, hours: -5.82 },
+            { conversionAccuracy: "longterm" }
+          ).normalize();
+          assertNormalizedInvariants(longTermZero);
+          expect(longTermZero.toObject()).toEqual({ years: 0, weeks: 0, days: 0, hours: 0 });
+
+          const fracZero = Duration.fromObject({
+            hours: 1,
+            seconds: -3599.9,
+            milliseconds: -100,
+          }).normalize();
+          assertNormalizedInvariants(fracZero);
+          expect(fracZero.toObject()).toEqual({ hours: 0, seconds: 0, milliseconds: 0 });
+
+          for (const zeroInput of [
+            { hours: 1, minutes: -59, seconds: -60.1, milliseconds: 100 },
+            { hours: 2, minutes: -59, seconds: -3659.9, milliseconds: -100 },
+            { days: 1, hours: -23, seconds: -3600.1, milliseconds: 100 },
+            { days: 2, hours: -23, minutes: -59, seconds: -86459.9, milliseconds: -100 },
+            { years: 1, days: -364, hours: -23, seconds: -3600.1, milliseconds: 100 },
+            { days: 1, hours: -23, seconds: 0.0002, milliseconds: -3600000.2 },
+            { hours: 1, seconds: -3600.1, milliseconds: 100 },
+            { years: 1, seconds: -31536000.1, milliseconds: 100 },
+          ]) {
+            const normZero = Duration.fromObject(zeroInput).normalize();
+            assertNormalizedInvariants(normZero);
+            for (const v of Object.values(normZero.toObject())) {
+              expect(Object.is(v, 0)).toBe(true);
+            }
+          }
+
+          expect(
+            Duration.fromObject({ hours: 1, seconds: -3600.1, milliseconds: 100 })
+              .shiftTo("hours", "milliseconds")
+              .toObject()
+          ).toEqual({ hours: 0, milliseconds: 0 });
+
+          // Large dyadic down-conversions that round to a safe integer still track conversion error
+          for (const sign of [1, -1]) {
+            expect(
+              Duration.fromObject({
+                years: sign * (1070000000 + 7 / 1024),
+                minutes: -sign * 562392000003593,
+                milliseconds: sign * 1875,
+              })
+                .shiftTo("minutes", "milliseconds")
+                .toObject()
+            ).toEqual({ minutes: 0, milliseconds: 0 });
+          }
+
+          expect(
+            Duration.fromObject(
+              { years: 2147483648.5, days: -4503601775902720, hours: -1 },
+              { matrix: { years: { days: 2097153 }, days: { hours: 2 } } }
+            )
+              .shiftTo("days", "hours")
+              .toObject()
+          ).toEqual({ days: 0, hours: 0 });
+        });
+      });
     });
   }
 });

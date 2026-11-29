@@ -49,7 +49,8 @@ export function hasLocaleWeekInfo() {
     return (
       typeof Intl !== "undefined" &&
       !!Intl.Locale &&
-      ("weekInfo" in Intl.Locale.prototype || "getWeekInfo" in Intl.Locale.prototype)
+      (hasOwnProperty(Intl.Locale.prototype, "weekInfo") ||
+        hasOwnProperty(Intl.Locale.prototype, "getWeekInfo"))
     );
   } catch (e) {
     return false;
@@ -253,22 +254,21 @@ export function untruncateYear(year) {
 
 export function parseZoneInfo(ts, offsetFormat, locale, timeZone = null) {
   const date = new Date(ts),
-    intlOpts = {
+    intlOpts = Object.assign(Object.create(null), {
       hourCycle: "h23",
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
-    };
+      timeZoneName: offsetFormat,
+    });
 
   if (timeZone) {
     intlOpts.timeZone = timeZone;
   }
 
-  const modified = { timeZoneName: offsetFormat, ...intlOpts };
-
-  const parsed = new Intl.DateTimeFormat(locale, modified)
+  const parsed = new Intl.DateTimeFormat(locale, intlOpts)
     .formatToParts(date)
     .find((m) => m.type.toLowerCase() === "timezonename");
   return parsed ? parsed.value : null;

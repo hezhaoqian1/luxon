@@ -167,7 +167,7 @@ function getSystemTimeZoneKey() {
 }
 
 const intlDTCache = new Map();
-function getCachedDTF(locString, opts = {}) {
+function getCachedDTF(locString, opts) {
   const plainOpts = extractCacheableIntlOpts(locString, opts);
   if (plainOpts === null) {
     return new Intl.DateTimeFormat(locString, opts);
@@ -257,9 +257,11 @@ function getCachedWeekInfo(locString) {
   if (!data) {
     const locale = new Intl.Locale(locString);
     // browsers currently implement this as a property, but spec says it should be a getter function
-    data = "getWeekInfo" in locale ? locale.getWeekInfo() : locale.weekInfo;
+    data = hasOwnProperty(Intl.Locale.prototype, "getWeekInfo")
+      ? locale.getWeekInfo()
+      : locale.weekInfo;
     // minimalDays was removed from WeekInfo: https://github.com/tc39/proposal-intl-locale-info/issues/86
-    if (!("minimalDays" in data)) {
+    if (!hasOwnProperty(data, "minimalDays")) {
       data = { ...fallbackWeekSettings, ...data };
     }
     weekInfoCache.set(locString, data);
@@ -553,7 +555,10 @@ class PolyDateFormatter {
       this.originalZone = dt.zone;
     }
 
-    const intlOpts = { ...this.opts };
+    const intlOpts =
+      this.opts && Object.getPrototypeOf(this.opts) === null
+        ? Object.assign(Object.create(null), this.opts)
+        : { ...this.opts };
     intlOpts.timeZone = intlOpts.timeZone || z;
     this.dtf = getCachedDTF(intl, intlOpts);
   }
@@ -726,10 +731,10 @@ export default class Locale {
     this.weekSettings = weekSettings;
     this.intl = intlConfigString(this.locale, this.numberingSystem, this.outputCalendar);
 
-    this.weekdaysCache = { format: {}, standalone: {} };
-    this.monthsCache = { format: {}, standalone: {} };
+    this.weekdaysCache = { format: Object.create(null), standalone: Object.create(null) };
+    this.monthsCache = { format: Object.create(null), standalone: Object.create(null) };
     this.meridiemCache = null;
-    this.eraCache = {};
+    this.eraCache = Object.create(null);
 
     this.specifiedLocale = specifiedLocale;
     this.fastNumbersCached = null;
@@ -824,7 +829,10 @@ export default class Locale {
       const intlLower = this.intl.toLowerCase();
       const monthSpecialCase = intlLower === "ja" || intlLower.startsWith("ja-");
       format &= !monthSpecialCase;
-      const intl = format ? { month: length, day: "numeric" } : { month: length },
+      const intl = Object.assign(
+          Object.create(null),
+          format ? { month: length, day: "numeric" } : { month: length }
+        ),
         formatStr = format ? "format" : "standalone";
       if (!this.monthsCache[formatStr][length]) {
         const mapper = !monthSpecialCase
@@ -838,9 +846,12 @@ export default class Locale {
 
   weekdays(length, format = false) {
     return listStuff(this, length, English.weekdays, () => {
-      const intl = format
-          ? { weekday: length, year: "numeric", month: "long", day: "numeric" }
-          : { weekday: length },
+      const intl = Object.assign(
+          Object.create(null),
+          format
+            ? { weekday: length, year: "numeric", month: "long", day: "numeric" }
+            : { weekday: length }
+        ),
         formatStr = format ? "format" : "standalone";
       if (!this.weekdaysCache[formatStr][length]) {
         this.weekdaysCache[formatStr][length] = mapWeekdays((dt) =>
@@ -860,7 +871,7 @@ export default class Locale {
         // In theory there could be aribitrary day periods. We're gonna assume there are exactly two
         // for AM and PM. This is probably wrong, but it's makes parsing way easier.
         if (!this.meridiemCache) {
-          const intl = { hour: "numeric", hourCycle: "h12" };
+          const intl = Object.assign(Object.create(null), { hour: "numeric", hourCycle: "h12" });
           this.meridiemCache = [DateTime.utc(2016, 11, 13, 9), DateTime.utc(2016, 11, 13, 19)].map(
             (dt) => this.extract(dt, intl, "dayperiod")
           );
@@ -873,7 +884,7 @@ export default class Locale {
 
   eras(length) {
     return listStuff(this, length, English.eras, () => {
-      const intl = { era: length };
+      const intl = Object.assign(Object.create(null), { era: length });
 
       // This is problematic. Different calendars are going to define eras totally differently. What I need is the minimum set of dates
       // to definitely enumerate them.

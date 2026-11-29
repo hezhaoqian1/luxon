@@ -1257,7 +1257,7 @@ function computeIsInDST(zone, ts, o) {
   ) {
     ts -= GREGORIAN_400Y_MS;
   }
-  const canCache =
+  let canCache =
     isBuiltinIanaZone(zone) &&
     Number.isInteger(ts) &&
     ts > -MAX_DATE + DST_STAIR_SPAN_MS &&
@@ -1272,6 +1272,9 @@ function computeIsInDST(zone, ts, o) {
           return seg.isDST;
         }
       }
+    }
+    if (zone.offset(ts) !== o) {
+      canCache = false;
     }
   }
 

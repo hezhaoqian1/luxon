@@ -331,7 +331,7 @@ describe("DateTime zoneOffsetGuessCache isolation from spoofed, subclassed, muta
 
       test("authentic IANAZone instances retain zoneOffsetGuessCache hits before and after Settings.resetCaches()", () => {
         withFrozenNow(nowTs, () => {
-          const offsetSpy = jest.spyOn(IANAZone.prototype, "offset");
+          const offsetSpy = jest.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
           try {
             // 1st call populates guess cache (1 guess call + 1 fixOffset verification call = 2)
             offsetSpy.mockClear();
@@ -367,6 +367,107 @@ describe("DateTime zoneOffsetGuessCache isolation from spoofed, subclassed, muta
           } finally {
             offsetSpy.mockRestore();
           }
+        });
+      });
+
+      test("live IANAZone.prototype.offset and prototype.name mutations cannot permanently poison zoneOffsetGuessCache or dstSegmentCache", () => {
+        withFrozenNow(nowTs, () => {
+          const expectedFallBackOffset = season === "winter" ? -300 : -240;
+          const origOffset = IANAZone.prototype.offset;
+          const wrongSeasonOffset = expectedFallBackOffset === -300 ? -240 : -300;
+          try {
+            IANAZone.prototype.offset = function () {
+              return wrongSeasonOffset;
+            };
+            // Attempt to poison zoneOffsetGuessCache with opposite-season offset
+            DateTime.local(2024, 6, 1, 12, 0, { zone: "America/New_York" });
+            // Attempt to poison dstSegmentCache with flat constant offset (isDST = false)
+            expect(
+              DateTime.fromMillis(Date.UTC(2024, 6, 15, 12, 0, 0), {
+                zone: "America/New_York",
+              }).isInDST
+            ).toBe(false);
+          } finally {
+            IANAZone.prototype.offset = origOffset;
+          }
+
+          // After restoring prototype WITHOUT Settings.resetCaches(), neither cache may be poisoned
+          const fallBack = DateTime.local(2024, 11, 3, 1, 30, { zone: "America/New_York" });
+          expect(fallBack.isValid).toBe(true);
+          expect(fallBack.offset).toBe(expectedFallBackOffset);
+
+          const nySummer = DateTime.fromMillis(Date.UTC(2024, 6, 15, 12, 0, 0), {
+            zone: "America/New_York",
+          });
+          expect(nySummer.isInDST).toBe(true);
+
+          // Mutating IANAZone.prototype.name getter to a non-DST -240 zone (America/Santo_Domingo)
+          Settings.resetCaches();
+          const origNameDesc = Object.getOwnPropertyDescriptor(IANAZone.prototype, "name");
+          try {
+            Object.defineProperty(IANAZone.prototype, "name", {
+              configurable: true,
+              get() {
+                return "America/Santo_Domingo";
+              },
+            });
+            DateTime.local(2024, 6, 1, 12, 0, { zone: "America/New_York" });
+            DateTime.fromMillis(Date.UTC(2024, 6, 15, 12, 0, 0), {
+              zone: "America/New_York",
+            }).isInDST;
+          } finally {
+            Object.defineProperty(IANAZone.prototype, "name", origNameDesc);
+          }
+
+          expect(DateTime.local(2024, 11, 3, 1, 30, { zone: "America/New_York" }).offset).toBe(
+            expectedFallBackOffset
+          );
+          expect(
+            DateTime.fromMillis(Date.UTC(2024, 6, 15, 12, 0, 0), {
+              zone: "America/New_York",
+            }).isInDST
+          ).toBe(true);
+
+          // Stale dt.o from temporary prototype mutation restored BEFORE .isInDST must not poison dstSegmentCache
+          Settings.resetCaches();
+          const cleanScoresby = DateTime.fromMillis(Date.UTC(2024, 2, 29, 12, 0, 0), {
+            zone: "America/Scoresbysund",
+          }).isInDST;
+          expect(cleanScoresby).toBe(false);
+
+          Settings.resetCaches();
+          let staleScoresby;
+          try {
+            IANAZone.prototype.offset = function () {
+              return -60;
+            };
+            staleScoresby = DateTime.fromMillis(Date.UTC(2024, 9, 30, 12, 0, 0), {
+              zone: "America/Scoresbysund",
+            });
+          } finally {
+            IANAZone.prototype.offset = origOffset;
+          }
+          // Prototype is restored before .isInDST runs; staleScoresby.o === -60 is stale
+          expect(() => staleScoresby.isInDST).not.toThrow();
+          expect(
+            DateTime.fromMillis(Date.UTC(2024, 2, 29, 12, 0, 0), {
+              zone: "America/Scoresbysund",
+            }).isInDST
+          ).toBe(false);
+
+          // Own zone.zoneName swap (no prototype mutation) must not poison dstSegmentCache
+          Settings.resetCaches();
+          const swappedZone = new IANAZone("Atlantic/Cape_Verde");
+          const swappedDt = DateTime.fromMillis(Date.UTC(2024, 9, 30, 12, 0, 0), {
+            zone: swappedZone,
+          });
+          swappedZone.zoneName = "America/Scoresbysund";
+          expect(() => swappedDt.isInDST).not.toThrow();
+          expect(
+            DateTime.fromMillis(Date.UTC(2024, 2, 29, 12, 0, 0), {
+              zone: "America/Scoresbysund",
+            }).isInDST
+          ).toBe(false);
         });
       });
     });

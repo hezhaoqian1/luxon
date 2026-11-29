@@ -1,5 +1,5 @@
 import { formatOffset, parseZoneInfo } from "../impl/util.js";
-import { registerBuiltinSystemZone } from "../impl/subdayCount.js";
+import { registerBuiltinSystemZone, registerBuiltinSystemZoneProto } from "../impl/subdayCount.js";
 import Zone from "../zone.js";
 
 let singleton = null;
@@ -64,3 +64,5 @@ export default class SystemZone extends Zone {
     return true;
   }
 }
+
+registerBuiltinSystemZoneProto(SystemZone.prototype);

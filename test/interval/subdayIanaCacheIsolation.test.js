@@ -407,7 +407,7 @@ describe("subdayCount periodicSubdayCache isolation from duck-typed and forged z
             .mockImplementation(function () {
               return { ...origResolved.call(this), timeZone: "Etc/Unknown" };
             });
-          const sysOffsetSpy = jest.spyOn(SystemZone.prototype, "offset");
+          const sysOffsetSpy = jest.spyOn(Date.prototype, "getTimezoneOffset");
           try {
             sysOffsetSpy.mockClear();
             expect(Interval.fromDateTimes(sys1, sys2).count("hours")).toBe(cleanCount);
@@ -595,7 +595,7 @@ describe("subdayCount periodicSubdayCache isolation from duck-typed and forged z
 
       test("authentic IANAZone (create and new) and SystemZone.instance retain periodicSubdayCache hits before and after Settings.resetCaches()", () => {
         withFrozenNow(nowTs, () => {
-          const offsetSpy = jest.spyOn(IANAZone.prototype, "offset");
+          const offsetSpy = jest.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
           try {
             const a1 = DateTime.fromMillis(Date.UTC(2100, 5, 1), { zone: "America/New_York" });
             const a2 = DateTime.fromMillis(Date.UTC(2110, 5, 1), { zone: "America/New_York" });
@@ -633,7 +633,7 @@ describe("subdayCount periodicSubdayCache isolation from duck-typed and forged z
           // SystemZone.instance steady-state cache hit (when host TZ is not Etc/Unknown)
           if (SystemZone.instance.name && SystemZone.instance.name !== "Etc/Unknown") {
             Settings.resetCaches();
-            const sysSpy = jest.spyOn(SystemZone.prototype, "offset");
+            const sysSpy = jest.spyOn(Date.prototype, "getTimezoneOffset");
             try {
               const s1 = DateTime.fromMillis(Date.UTC(2100, 5, 1), { zone: SystemZone.instance });
               const s2 = DateTime.fromMillis(Date.UTC(2110, 5, 1), { zone: SystemZone.instance });
@@ -649,6 +649,255 @@ describe("subdayCount periodicSubdayCache isolation from duck-typed and forged z
               sysSpy.mockRestore();
             }
           }
+        });
+      });
+
+      test("live IANAZone.prototype and SystemZone.prototype mutations (and Object.prototype.value pollution) cannot poison periodicSubdayCache", () => {
+        withFrozenNow(nowTs, () => {
+          const ch1 = DateTime.fromMillis(Date.UTC(2101, 3, 2, 13, 50, 0), {
+            zone: "Pacific/Chatham",
+            locale: "en-US",
+          });
+          const ch2 = DateTime.fromMillis(Date.UTC(2101, 3, 2, 14, 5, 0), {
+            zone: "Pacific/Chatham",
+            locale: "en-US",
+          });
+
+          // 1. Live IANAZone.prototype.offset mutation
+          const origIanaOffset = IANAZone.prototype.offset;
+          try {
+            IANAZone.prototype.offset = function () {
+              return -240;
+            };
+            Interval.fromDateTimes(
+              DateTime.fromMillis(Date.UTC(2100, 0, 1), { zone: "Pacific/Chatham" }),
+              DateTime.fromMillis(Date.UTC(2100, 0, 2), { zone: "Pacific/Chatham" })
+            ).count("hours");
+          } finally {
+            IANAZone.prototype.offset = origIanaOffset;
+          }
+          expect(Interval.fromDateTimes(ch1, ch2).count("hours")).toBe(2);
+          expect(Interval.fromDateTimes(ch1, ch2).hasSame("hour")).toBe(false);
+
+          // 2. Live IANAZone.prototype.name getter mutation
+          Settings.resetCaches();
+          const origNameDesc = Object.getOwnPropertyDescriptor(IANAZone.prototype, "name");
+          try {
+            Object.defineProperty(IANAZone.prototype, "name", {
+              configurable: true,
+              get() {
+                return "Asia/Tokyo";
+              },
+            });
+            Interval.fromDateTimes(
+              DateTime.fromMillis(Date.UTC(2100, 0, 1), { zone: "Pacific/Chatham" }),
+              DateTime.fromMillis(Date.UTC(2100, 0, 2), { zone: "Pacific/Chatham" })
+            ).count("hours");
+          } finally {
+            Object.defineProperty(IANAZone.prototype, "name", origNameDesc);
+          }
+          expect(Interval.fromDateTimes(ch1, ch2).count("hours")).toBe(2);
+
+          // 3. Live SystemZone.prototype.offset mutation
+          if (SystemZone.instance.name && SystemZone.instance.name !== "Etc/Unknown") {
+            Settings.resetCaches();
+            const s1 = DateTime.fromMillis(Date.UTC(2100, 5, 1, 12), {
+              zone: SystemZone.instance,
+            });
+            const s2 = DateTime.fromMillis(Date.UTC(2102, 5, 1, 12), {
+              zone: SystemZone.instance,
+            });
+            const cleanSys = Interval.fromDateTimes(s1, s2).count("hours");
+
+            Settings.resetCaches();
+            const origSysOffset = SystemZone.prototype.offset;
+            try {
+              SystemZone.prototype.offset = function (ts) {
+                const d = new Date(ts);
+                const m = d.getUTCMonth();
+                const day = d.getUTCDate();
+                const min = d.getUTCHours() * 60 + d.getUTCMinutes();
+                if (
+                  (m === 2 && (day > 15 || (day === 15 && min >= 30))) ||
+                  (m === 3 && day < 15) ||
+                  (m === 5 && (day > 15 || (day === 15 && min >= 30))) ||
+                  (m === 6 && day < 15) ||
+                  (m === 8 && (day > 15 || (day === 15 && min >= 30))) ||
+                  (m === 9 && day < 15)
+                ) {
+                  return -330;
+                }
+                return -300;
+              };
+              Interval.fromDateTimes(
+                DateTime.fromMillis(Date.UTC(2100, 0, 1), { zone: SystemZone.instance }),
+                DateTime.fromMillis(Date.UTC(2100, 0, 2), { zone: SystemZone.instance })
+              ).count("hours");
+            } finally {
+              SystemZone.prototype.offset = origSysOffset;
+            }
+            expect(Interval.fromDateTimes(s1, s2).count("hours")).toBe(cleanSys);
+          }
+
+          // 4a. Stale dt.o at HISTORICAL_START (1840-01-01) from temporary prototype mutation restored BEFORE count()
+          // must not poison periodicSubdayCache.histFullCount (both IANAZone and SystemZone)
+          Settings.resetCaches();
+          const nyHistStart = DateTime.fromMillis(Date.UTC(1839, 11, 31, 0, 0, 0), {
+            zone: "America/New_York",
+          });
+          const nyHistEnd = DateTime.fromMillis(Date.UTC(2100, 0, 2, 0, 0, 0), {
+            zone: "America/New_York",
+          });
+          const cleanNyHistCount = Interval.fromDateTimes(nyHistStart, nyHistEnd).count("hours");
+
+          Settings.resetCaches();
+          let staleHistDt1;
+          let staleHistDt2;
+          try {
+            IANAZone.prototype.offset = function () {
+              return 999;
+            };
+            staleHistDt1 = DateTime.fromMillis(Date.UTC(1840, 0, 1, 0, 0, 0), {
+              zone: "America/New_York",
+            });
+            staleHistDt2 = DateTime.fromMillis(Date.UTC(2100, 0, 2, 0, 0, 0), {
+              zone: "America/New_York",
+            });
+          } finally {
+            IANAZone.prototype.offset = origIanaOffset;
+          }
+          Interval.fromDateTimes(staleHistDt1, staleHistDt2).count("hours");
+          expect(Interval.fromDateTimes(nyHistStart, nyHistEnd).count("hours")).toBe(
+            cleanNyHistCount
+          );
+
+          // 4b. Own zone.zoneName swap at HISTORICAL_START must not poison histFullCount
+          Settings.resetCaches();
+          const swappedIana = new IANAZone("Asia/Tokyo");
+          const swapDt1 = DateTime.fromMillis(Date.UTC(1840, 0, 1, 0, 0, 0), {
+            zone: swappedIana,
+          });
+          const swapDt2 = DateTime.fromMillis(Date.UTC(2100, 0, 2, 0, 0, 0), {
+            zone: swappedIana,
+          });
+          swappedIana.zoneName = "America/New_York";
+          Interval.fromDateTimes(swapDt1, swapDt2).count("hours");
+          expect(Interval.fromDateTimes(nyHistStart, nyHistEnd).count("hours")).toBe(
+            cleanNyHistCount
+          );
+
+          // 4c. SystemZone stale dt.o at HISTORICAL_START must not poison histFullCount
+          if (SystemZone.instance.name && SystemZone.instance.name !== "Etc/Unknown") {
+            Settings.resetCaches();
+            const sysH1 = DateTime.fromMillis(Date.UTC(1839, 11, 31, 0, 0, 0), {
+              zone: SystemZone.instance,
+            });
+            const sysH2 = DateTime.fromMillis(Date.UTC(2100, 0, 2, 0, 0, 0), {
+              zone: SystemZone.instance,
+            });
+            const cleanSysHist = Interval.fromDateTimes(sysH1, sysH2).count("hours");
+
+            Settings.resetCaches();
+            const origSysOff2 = SystemZone.prototype.offset;
+            let staleSys1;
+            let staleSys2;
+            try {
+              SystemZone.prototype.offset = function () {
+                return 999;
+              };
+              staleSys1 = DateTime.fromMillis(Date.UTC(1840, 0, 1, 0, 0, 0), {
+                zone: SystemZone.instance,
+              });
+              staleSys2 = DateTime.fromMillis(Date.UTC(2100, 0, 2, 0, 0, 0), {
+                zone: SystemZone.instance,
+              });
+            } finally {
+              SystemZone.prototype.offset = origSysOff2;
+            }
+            Interval.fromDateTimes(staleSys1, staleSys2).count("hours");
+            expect(Interval.fromDateTimes(sysH1, sysH2).count("hours")).toBe(cleanSysHist);
+          }
+
+          // 5a. Object.prototype.value pollution must not fool isPlainOwnValue on stateful zoneName getter
+          Settings.resetCaches();
+          const statefulNameIana = new IANAZone("Pacific/Chatham");
+          const iv5a = Interval.fromDateTimes(
+            DateTime.fromMillis(Date.UTC(2100, 0, 1), { zone: statefulNameIana }),
+            DateTime.fromMillis(Date.UTC(2100, 0, 2), { zone: statefulNameIana })
+          );
+          let nameReads = 0;
+          Object.defineProperty(statefulNameIana, "zoneName", {
+            configurable: true,
+            get() {
+              nameReads += 1;
+              // Reads 1..3 during validation & cache-key lookup claim Pacific/Chatham,
+              // subsequent offset() calls read America/New_York (whole-hour aligned)
+              return nameReads <= 3 ? "Pacific/Chatham" : "America/New_York";
+            },
+          });
+          Object.defineProperty(Object.prototype, "value", {
+            configurable: true,
+            writable: true,
+            value: "Pacific/Chatham",
+          });
+          try {
+            iv5a.count("hours");
+          } finally {
+            delete Object.prototype.value;
+          }
+          expect(Interval.fromDateTimes(ch1, ch2).count("hours")).toBe(2);
+
+          // 5b. Object.prototype.value === origOffDesc.value must not fool getOwnValue when offset is an accessor
+          Settings.resetCaches();
+          const origOffDesc = Object.getOwnPropertyDescriptor(IANAZone.prototype, "offset");
+          Object.defineProperty(IANAZone.prototype, "offset", {
+            configurable: true,
+            get() {
+              return () => -240;
+            },
+          });
+          Object.defineProperty(Object.prototype, "value", {
+            configurable: true,
+            writable: true,
+            value: origOffDesc.value,
+          });
+          try {
+            Interval.fromDateTimes(
+              DateTime.fromMillis(Date.UTC(2100, 0, 1), { zone: "Pacific/Chatham" }),
+              DateTime.fromMillis(Date.UTC(2100, 0, 2), { zone: "Pacific/Chatham" })
+            ).count("hours");
+          } finally {
+            delete Object.prototype.value;
+            Object.defineProperty(IANAZone.prototype, "offset", origOffDesc);
+          }
+          expect(Interval.fromDateTimes(ch1, ch2).count("hours")).toBe(2);
+
+          // 5c. Object.prototype.get === origNameDesc.get must not fool getOwnGetter when name is a data property
+          Settings.resetCaches();
+          // Pre-create instances & Tokyo DTF so jest-en-us-locale's Proxy handler doesn't inherit Object.prototype.get
+          IANAZone.create("Asia/Tokyo").offset(Date.UTC(2100, 0, 1));
+          const iv5c = Interval.fromDateTimes(
+            DateTime.fromMillis(Date.UTC(2100, 0, 1), { zone: "Pacific/Chatham", locale: "en-US" }),
+            DateTime.fromMillis(Date.UTC(2100, 0, 2), { zone: "Pacific/Chatham", locale: "en-US" })
+          );
+          const origNameDesc2 = Object.getOwnPropertyDescriptor(IANAZone.prototype, "name");
+          Object.defineProperty(IANAZone.prototype, "name", {
+            configurable: true,
+            writable: true,
+            value: "Asia/Tokyo",
+          });
+          Object.defineProperty(Object.prototype, "get", {
+            configurable: true,
+            writable: true,
+            value: origNameDesc2.get,
+          });
+          try {
+            iv5c.count("hours");
+          } finally {
+            delete Object.prototype.get;
+            Object.defineProperty(IANAZone.prototype, "name", origNameDesc2);
+          }
+          expect(Interval.fromDateTimes(ch1, ch2).count("hours")).toBe(2);
         });
       });
     });

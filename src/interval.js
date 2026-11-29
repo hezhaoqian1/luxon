@@ -428,14 +428,23 @@ export default class Interval {
     if (normalizedUnit === "milliseconds") {
       return lastTs - firstTs + 1;
     }
-    if (normalizedUnit === "seconds") {
+
+    const zone = this.s.zone;
+    if (normalizedUnit === "seconds" && isBuiltinTzdbZone(zone)) {
       return Math.floor(lastTs / 1000) - Math.floor(firstTs / 1000) + 1;
     }
 
-    const zone = this.s.zone;
     let firstO = firstTs === this.s.ts ? this.s.o : safeZoneOffset(zone, firstTs);
     if (Number.isNaN(firstO)) {
       firstO = this.s.o;
+    }
+
+    if (normalizedUnit === "seconds") {
+      if (zone.isUniversal) {
+        const firstOMs = Math.round(firstO * MINUTE_MS);
+        return Math.floor((lastTs + firstOMs) / 1000) - Math.floor((firstTs + firstOMs) / 1000) + 1;
+      }
+      return countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, 1000);
     }
 
     if (normalizedUnit === "minutes") {

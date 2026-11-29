@@ -584,6 +584,119 @@ describe("Interval#hasSame same-zone backward rollover, dateline jump, unit matr
           expect(customOneHour.hasSame("second")).toBe(false);
         });
       });
+
+      test("respects custom Zone mid-second offset jumps and sub-second universal offsets in count('seconds') and hasSame('seconds')", () => {
+        withFrozenNow(nowTs, () => {
+          class MidSecondJumpZone extends Zone {
+            constructor(name, jumpMin, spoofType = "custom") {
+              super();
+              this._name = name;
+              this._jumpMin = jumpMin;
+              this._type = spoofType;
+            }
+            get type() {
+              return this._type;
+            }
+            get name() {
+              return this._name;
+            }
+            get isUniversal() {
+              return false;
+            }
+            get isValid() {
+              return true;
+            }
+            offsetName() {
+              return "MSJ";
+            }
+            formatOffset() {
+              return "+00:00";
+            }
+            offset(ts) {
+              return ts < 500 ? 0 : this._jumpMin;
+            }
+            equals(otherZone) {
+              return Boolean(
+                otherZone && otherZone.type === this.type && otherZone.name === this.name
+              );
+            }
+          }
+
+          class HalfSecondUniversalZone extends Zone {
+            get type() {
+              return "custom";
+            }
+            get name() {
+              return "Custom/HalfSec";
+            }
+            get isUniversal() {
+              return true;
+            }
+            get isValid() {
+              return true;
+            }
+            offsetName() {
+              return "HSU";
+            }
+            formatOffset() {
+              return "+00:00";
+            }
+            offset() {
+              return 1 / 120;
+            }
+            equals(otherZone) {
+              return Boolean(
+                otherZone && otherZone.type === this.type && otherZone.name === this.name
+              );
+            }
+          }
+
+          for (const zone of [
+            new MidSecondJumpZone("Custom/JumpPlus1", 1),
+            new MidSecondJumpZone("Custom/JumpMinus1", -1),
+            new MidSecondJumpZone("Custom/JumpHalfSec", 1 / 120),
+            new MidSecondJumpZone("Custom/SpoofIana", 1, "iana"),
+          ]) {
+            const ivSpan = Interval.fromDateTimes(
+              DateTime.fromMillis(0, { zone }),
+              DateTime.fromMillis(1000, { zone })
+            );
+            expect(ivSpan.count("seconds")).toBe(2);
+            expect(ivSpan.hasSame("seconds")).toBe(false);
+            expect(ivSpan.hasSame("second")).toBe(false);
+
+            const ivBefore = Interval.fromDateTimes(
+              DateTime.fromMillis(0, { zone }),
+              DateTime.fromMillis(500, { zone })
+            );
+            expect(ivBefore.count("seconds")).toBe(1);
+            expect(ivBefore.hasSame("seconds")).toBe(true);
+
+            const ivCross = Interval.fromDateTimes(
+              DateTime.fromMillis(0, { zone }),
+              DateTime.fromMillis(501, { zone })
+            );
+            expect(ivCross.count("seconds")).toBe(2);
+            expect(ivCross.hasSame("seconds")).toBe(false);
+
+            const ivAfter = Interval.fromDateTimes(
+              DateTime.fromMillis(500, { zone }),
+              DateTime.fromMillis(1000, { zone })
+            );
+            expect(ivAfter.count("seconds")).toBe(1);
+            expect(ivAfter.hasSame("seconds")).toBe(true);
+          }
+
+          // Custom universal zone with constant +500ms offset crosses local second boundary at ts = 500
+          const halfSecZone = new HalfSecondUniversalZone();
+          const ivHalfSec = Interval.fromDateTimes(
+            DateTime.fromMillis(0, { zone: halfSecZone }),
+            DateTime.fromMillis(1000, { zone: halfSecZone })
+          );
+          expect(ivHalfSec.count("seconds")).toBe(2);
+          expect(ivHalfSec.hasSame("seconds")).toBe(false);
+        });
+      });
     });
   }
 });

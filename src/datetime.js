@@ -699,20 +699,26 @@ function normalizeUnitWithLocalWeeks(unit) {
  * @ignore
  */
 function guessOffsetForZone(zone) {
-  if (zoneOffsetTs === undefined) {
-    zoneOffsetTs = Settings.now();
+  let ts = zoneOffsetTs;
+  if (ts === undefined) {
+    ts = Settings.now();
+    if (Number.isFinite(ts) && ts >= -MAX_DATE + DAY_MS && ts <= MAX_DATE - DAY_MS) {
+      zoneOffsetTs = ts;
+    }
   }
 
-  // Do not cache anything but IANA zones, because it is not safe to do so.
+  // Do not cache anything but authentic built-in IANA zones, because it is not safe to do so.
   // Guessing an offset which is not present in the zone can cause wrong results from fixOffset
-  if (zone.type !== "iana") {
-    return zone.offset(zoneOffsetTs);
+  if (!isBuiltinIanaZone(zone)) {
+    return zone.offset(ts);
   }
-  const zoneName = zone.name;
+  const zoneName = zone.zoneName;
   let offsetGuess = zoneOffsetGuessCache.get(zoneName);
   if (offsetGuess === undefined) {
-    offsetGuess = zone.offset(zoneOffsetTs);
-    zoneOffsetGuessCache.set(zoneName, offsetGuess);
+    offsetGuess = zone.offset(ts);
+    if (zoneOffsetTs !== undefined && Number.isFinite(offsetGuess)) {
+      zoneOffsetGuessCache.set(zoneName, offsetGuess);
+    }
   }
   return offsetGuess;
 }

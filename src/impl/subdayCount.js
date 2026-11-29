@@ -91,6 +91,10 @@ export function isBuiltinIanaZone(zone) {
   return getBuiltinTzdbZoneKind(zone) === "iana";
 }
 
+export function isBuiltinSystemZone(zone) {
+  return getBuiltinTzdbZoneKind(zone) === "system";
+}
+
 function getPeriodicCacheKey(zone, zoneKind, unitMs) {
   const name = zoneKind === "iana" ? zone.zoneName : zone.name;
   if (typeof name !== "string" || name.length === 0) {

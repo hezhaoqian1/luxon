@@ -59,6 +59,7 @@ import {
   countSubDayUnitsInZone,
   isBuiltinTzdbZone,
   isBuiltinIanaZone,
+  isBuiltinSystemZone,
 } from "./impl/subdayCount.js";
 
 const INVALID = "Invalid DateTime";
@@ -986,6 +987,31 @@ function fallbackAlignedDiff(start, end, startAligned, endAligned, normalizedUni
   }
 }
 
+function sameEffectiveZone(start, end) {
+  if (start.zone.equals(end.zone)) {
+    return true;
+  }
+  let sysZone = null;
+  let ianaZone = null;
+  if (isBuiltinSystemZone(start.zone) && isBuiltinIanaZone(end.zone)) {
+    sysZone = start.zone;
+    ianaZone = end.zone;
+  } else if (isBuiltinIanaZone(start.zone) && isBuiltinSystemZone(end.zone)) {
+    ianaZone = start.zone;
+    sysZone = end.zone;
+  } else {
+    return false;
+  }
+  const sysName = sysZone.name;
+  if (typeof sysName !== "string" || sysName.length === 0 || sysName === "Etc/Unknown") {
+    return false;
+  }
+  if (sysName !== ianaZone.zoneName) {
+    return false;
+  }
+  return start.zone.offset(end.ts) === end.o && end.zone.offset(start.ts) === start.o;
+}
+
 function diffRelative(start, end, opts) {
   const round = isUndefined(opts.round) ? true : opts.round,
     rounding = isUndefined(opts.rounding) ? "trunc" : opts.rounding,
@@ -998,7 +1024,7 @@ function diffRelative(start, end, opts) {
       if (opts.calendary) {
         if (!end.hasSame(start, unit)) {
           const normalizedUnit = Duration.normalizeUnit(unit);
-          if (start.isValid && end.isValid && start.zone.equals(end.zone)) {
+          if (start.isValid && end.isValid && sameEffectiveZone(start, end)) {
             if (
               normalizedUnit === "years" ||
               normalizedUnit === "quarters" ||
@@ -3008,43 +3034,62 @@ export default class DateTime {
       }
       case "days":
         return a.year === b.year && a.month === b.month && a.day === b.day;
-      default:
-        // On a same-zone DST fall-back fold, two instants sharing wall-clock fields but
-        // differing in offset belong to distinct sub-day slots (e.g. 01:30-04 vs 01:30-05).
-        if (this.o !== otherDateTime.o && this.zone.equals(otherDateTime.zone)) {
-          return false;
-        }
+      default: {
+        let sameWall;
         switch (normalizedUnit) {
           case "hours":
-            return a.year === b.year && a.month === b.month && a.day === b.day && a.hour === b.hour;
+            sameWall =
+              a.year === b.year && a.month === b.month && a.day === b.day && a.hour === b.hour;
+            break;
           case "minutes":
-            return (
+            sameWall =
               a.year === b.year &&
               a.month === b.month &&
               a.day === b.day &&
               a.hour === b.hour &&
-              a.minute === b.minute
-            );
+              a.minute === b.minute;
+            break;
           case "seconds":
-            return (
+            sameWall =
               a.year === b.year &&
               a.month === b.month &&
               a.day === b.day &&
               a.hour === b.hour &&
               a.minute === b.minute &&
-              a.second === b.second
-            );
+              a.second === b.second;
+            break;
           case "milliseconds":
-            return (
+            sameWall =
               a.year === b.year &&
               a.month === b.month &&
               a.day === b.day &&
               a.hour === b.hour &&
               a.minute === b.minute &&
               a.second === b.second &&
-              a.millisecond === b.millisecond
-            );
+              a.millisecond === b.millisecond;
+            break;
         }
+        if (!sameWall) {
+          return false;
+        }
+        // On a DST fall-back fold (including equivalent zones such as SystemZone vs IANAZone
+        // for the same local timezone), two instants sharing wall-clock fields but differing
+        // in offset belong to distinct sub-day slots (e.g. 01:30-04 vs 01:30-05).
+        if (this.o !== otherDateTime.o) {
+          if (this.zone.equals(otherDateTime.zone)) {
+            return false;
+          }
+          if (
+            !this.zone.isUniversal &&
+            !otherDateTime.zone.isUniversal &&
+            this.zone.offset(otherDateTime.ts) === otherDateTime.o &&
+            otherDateTime.zone.offset(this.ts) === this.o
+          ) {
+            return false;
+          }
+        }
+        return true;
+      }
     }
   }
 

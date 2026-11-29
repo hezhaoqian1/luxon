@@ -1,7 +1,6 @@
 /* global test expect describe */
 
 import { DateTime, Settings } from "../../src/luxon";
-import { InvalidDurationError } from "../../src/errors";
 
 const NOW_SAMPLES = {
   winter: Date.UTC(2026, 0, 15, 12, 0, 0),
@@ -206,45 +205,23 @@ describe("DateTime#toRelativeCalendar sub-day units (hours/minutes/seconds) symm
         });
       });
 
-      test("invalid receiver and invalid base preserve existing behavior under both throwOnInvalid modes", () => {
+      test("invalid receiver and invalid base return null symmetrically under both throwOnInvalid modes", () => {
         withFrozenNow(nowTs, () => {
           const validLocal = DateTime.local(2024, 5, 14, 12, { locale: "en-US" });
           const validUtc = DateTime.utc(2024, 5, 14, 12, { locale: "en-US" });
           const invalidLocal = DateTime.invalid("bad base");
           const invalidZone = DateTime.fromMillis(0, { zone: "Invalid/Zone" });
 
-          // Under throwOnInvalid = false:
-          // - invalid receiver returns null
-          // - invalid base (including same-zone SystemZone invalid DateTime) bypasses the sub-day fast path
-          //   and preserves upstream diff() NaN fallback ("in NaN <unit>"), matching unit: "days"
-          withThrowOnInvalid(false, () => {
-            for (const unit of ["hours", "minutes", "seconds"]) {
-              expect(invalidLocal.toRelativeCalendar({ base: validLocal, unit })).toBeNull();
-              expect(invalidZone.toRelativeCalendar({ base: validUtc, unit })).toBeNull();
-              expect(validLocal.toRelativeCalendar({ base: invalidLocal, unit })).toBe(
-                `in NaN ${unit}`
-              );
-              expect(validUtc.toRelativeCalendar({ base: invalidZone, unit })).toBe(
-                `in NaN ${unit}`
-              );
-            }
-          });
-
-          // Under throwOnInvalid = true:
-          // - invalid receiver still returns null
-          // - invalid base throws InvalidDurationError (preserving upstream diff() behavior)
-          withThrowOnInvalid(true, () => {
-            for (const unit of ["hours", "minutes", "seconds"]) {
-              expect(invalidLocal.toRelativeCalendar({ base: validLocal, unit })).toBeNull();
-              expect(invalidZone.toRelativeCalendar({ base: validUtc, unit })).toBeNull();
-              expect(() => validLocal.toRelativeCalendar({ base: invalidLocal, unit })).toThrow(
-                InvalidDurationError
-              );
-              expect(() => validUtc.toRelativeCalendar({ base: invalidZone, unit })).toThrow(
-                InvalidDurationError
-              );
-            }
-          });
+          for (const throwFlag of [false, true]) {
+            withThrowOnInvalid(throwFlag, () => {
+              for (const unit of ["hours", "minutes", "seconds"]) {
+                expect(invalidLocal.toRelativeCalendar({ base: validLocal, unit })).toBeNull();
+                expect(invalidZone.toRelativeCalendar({ base: validUtc, unit })).toBeNull();
+                expect(validLocal.toRelativeCalendar({ base: invalidLocal, unit })).toBeNull();
+                expect(validUtc.toRelativeCalendar({ base: invalidZone, unit })).toBeNull();
+              }
+            });
+          }
         });
       });
     });

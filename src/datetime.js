@@ -871,6 +871,116 @@ function startOfNoThrow(inst, unit, { useLocaleWeeks = false } = {}) {
 
 const diffHelpers = { plus: plusNoThrow, setZone: setZoneNoThrow };
 
+// Howard Hinnant's proleptic Gregorian days_from_civil:
+// maps (year, month, day) to exact integer day number since 1970-01-01 without Date.UTC.
+function daysFromCivil(year, month, day) {
+  const y = year - (month <= 2 ? 1 : 0);
+  const era = Math.floor(y / 400);
+  const yoe = y - era * 400;
+  const doy = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+function calendarUnitDiff(sc, ec, normalizedUnit) {
+  switch (normalizedUnit) {
+    case "years":
+      return ec.year - sc.year;
+    case "quarters":
+      return (
+        (ec.year - sc.year) * 4 + (Math.floor((ec.month - 1) / 3) - Math.floor((sc.month - 1) / 3))
+      );
+    case "months":
+      return (ec.year - sc.year) * 12 + (ec.month - sc.month);
+    case "weeks": {
+      const sDay = daysFromCivil(sc.year, sc.month, sc.day);
+      const eDay = daysFromCivil(ec.year, ec.month, ec.day);
+      const sWeekStart = sDay - floorMod(sDay + 3, 7);
+      const eWeekStart = eDay - floorMod(eDay + 3, 7);
+      return (eWeekStart - sWeekStart) / 7;
+    }
+    case "days":
+      return daysFromCivil(ec.year, ec.month, ec.day) - daysFromCivil(sc.year, sc.month, sc.day);
+  }
+}
+
+function alignedUnitTs(dt, aligned, normalizedUnit) {
+  if (aligned.isValid) {
+    return aligned.ts;
+  }
+  const c = dt.c;
+  let localTS;
+  switch (normalizedUnit) {
+    case "years":
+      localTS = daysFromCivil(c.year, 1, 1) * DAY_MS;
+      break;
+    case "quarters":
+      localTS = daysFromCivil(c.year, Math.floor((c.month - 1) / 3) * 3 + 1, 1) * DAY_MS;
+      break;
+    case "months":
+      localTS = daysFromCivil(c.year, c.month, 1) * DAY_MS;
+      break;
+    case "weeks": {
+      const dayNum = daysFromCivil(c.year, c.month, c.day);
+      localTS = (dayNum - floorMod(dayNum + 3, 7)) * DAY_MS;
+      break;
+    }
+    case "days":
+      localTS = daysFromCivil(c.year, c.month, c.day) * DAY_MS;
+      break;
+    case "hours":
+      return dt.ts - ((c.minute * 60 + c.second) * 1000 + c.millisecond);
+    case "minutes":
+      return dt.ts - (c.second * 1000 + c.millisecond);
+    case "seconds":
+      return dt.ts - c.millisecond;
+    default:
+      return dt.ts;
+  }
+  return localTS - Math.round(dt.o * MINUTE_MS);
+}
+
+function fallbackAlignedDiff(start, end, startAligned, endAligned, normalizedUnit) {
+  const startTs = alignedUnitTs(start, startAligned, normalizedUnit);
+  const endTs = alignedUnitTs(end, endAligned, normalizedUnit);
+  switch (normalizedUnit) {
+    case "milliseconds":
+      return endTs - startTs;
+    case "seconds":
+      return (endTs - startTs) / 1000;
+    case "minutes":
+      return (endTs - startTs) / MINUTE_MS;
+    case "hours":
+      return (endTs - startTs) / HOUR_MS;
+    case "days":
+      return (endTs - startTs) / DAY_MS;
+    case "weeks":
+      return (endTs - startTs) / (7 * DAY_MS);
+    case "months":
+    case "quarters":
+    case "years": {
+      const whole = calendarUnitDiff(start.c, end.c, normalizedUnit);
+      const startO = startAligned.isValid ? startAligned.o : start.o;
+      const endO = endAligned.isValid ? endAligned.o : end.o;
+      const offsetDeltaMs = Math.round(startO * MINUTE_MS) - Math.round(endO * MINUTE_MS);
+      const refC = endTs >= startTs ? end.c : start.c;
+      let unitDays;
+      if (normalizedUnit === "years") {
+        unitDays = daysInYear(refC.year);
+      } else if (normalizedUnit === "months") {
+        unitDays = daysInMonth(refC.year, refC.month);
+      } else {
+        const qStartMonth = Math.floor((refC.month - 1) / 3) * 3 + 1;
+        const nextQMonth = qStartMonth === 10 ? 1 : qStartMonth + 3;
+        const nextQYear = qStartMonth === 10 ? refC.year + 1 : refC.year;
+        unitDays =
+          daysFromCivil(nextQYear, nextQMonth, 1) - daysFromCivil(refC.year, qStartMonth, 1);
+      }
+      return whole + offsetDeltaMs / (unitDays * DAY_MS);
+    }
+  }
+}
+
 function diffRelative(start, end, opts) {
   const round = isUndefined(opts.round) ? true : opts.round,
     rounding = isUndefined(opts.rounding) ? "trunc" : opts.rounding,
@@ -883,70 +993,58 @@ function diffRelative(start, end, opts) {
       if (opts.calendary) {
         if (!end.hasSame(start, unit)) {
           const normalizedUnit = Duration.normalizeUnit(unit);
-          if (
-            start.isValid &&
-            end.isValid &&
-            start.zone.equals(end.zone) &&
-            (normalizedUnit === "hours" ||
-              normalizedUnit === "minutes" ||
-              normalizedUnit === "seconds")
-          ) {
-            const earlier = start.ts < end.ts ? start : end;
-            const later = start.ts < end.ts ? end : start;
-            const earlierOMs = Math.round(earlier.o * MINUTE_MS);
-            const laterOMs = Math.round(later.o * MINUTE_MS);
-            const firstTs = Math.trunc(earlier.ts + earlierOMs) - earlierOMs;
-            const lastTs = Math.max(firstTs, Math.trunc(later.ts + laterOMs) - laterOMs);
-            const zone = earlier.zone;
-            let count;
-            if (normalizedUnit === "seconds") {
-              if (zone.isUniversal || isBuiltinTzdbZone(zone)) {
-                count = Math.floor(lastTs / 1000) - Math.floor(firstTs / 1000) + 1;
-              } else {
-                count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, 1000);
-              }
-            } else if (normalizedUnit === "minutes") {
-              if (
-                zone.isUniversal ||
-                (isBuiltinTzdbZone(zone) &&
-                  firstTs >= SUBMINUTE_OFFSET_CUTOFF_TS &&
-                  Number.isInteger(earlier.o))
-              ) {
-                count = singleOffsetCount(firstTs, lastTs, earlier.o, MINUTE_MS);
-              } else {
-                count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, MINUTE_MS);
-              }
-            } else {
-              count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, HOUR_MS);
+          if (start.isValid && end.isValid && start.zone.equals(end.zone)) {
+            if (
+              normalizedUnit === "years" ||
+              normalizedUnit === "quarters" ||
+              normalizedUnit === "months" ||
+              normalizedUnit === "weeks" ||
+              normalizedUnit === "days"
+            ) {
+              return calendarUnitDiff(start.c, end.c, normalizedUnit);
             }
-            if (Number.isFinite(count)) {
-              return (end.ts >= start.ts ? 1 : -1) * (count - 1);
+            if (
+              normalizedUnit === "hours" ||
+              normalizedUnit === "minutes" ||
+              normalizedUnit === "seconds"
+            ) {
+              const earlier = start.ts < end.ts ? start : end;
+              const later = start.ts < end.ts ? end : start;
+              const earlierOMs = Math.round(earlier.o * MINUTE_MS);
+              const laterOMs = Math.round(later.o * MINUTE_MS);
+              const firstTs = Math.trunc(earlier.ts + earlierOMs) - earlierOMs;
+              const lastTs = Math.max(firstTs, Math.trunc(later.ts + laterOMs) - laterOMs);
+              const zone = earlier.zone;
+              let count;
+              if (normalizedUnit === "seconds") {
+                if (zone.isUniversal || isBuiltinTzdbZone(zone)) {
+                  count = Math.floor(lastTs / 1000) - Math.floor(firstTs / 1000) + 1;
+                } else {
+                  count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, 1000);
+                }
+              } else if (normalizedUnit === "minutes") {
+                if (
+                  zone.isUniversal ||
+                  (isBuiltinTzdbZone(zone) &&
+                    firstTs >= SUBMINUTE_OFFSET_CUTOFF_TS &&
+                    Number.isInteger(earlier.o))
+                ) {
+                  count = singleOffsetCount(firstTs, lastTs, earlier.o, MINUTE_MS);
+                } else {
+                  count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, MINUTE_MS);
+                }
+              } else {
+                count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, HOUR_MS);
+              }
+              if (Number.isFinite(count)) {
+                return (end.ts >= start.ts ? 1 : -1) * (count - 1);
+              }
             }
           }
           const startAligned = startOfNoThrow(start, normalizedUnit);
           const endAligned = startOfNoThrow(end, normalizedUnit);
-          if (
-            startAligned.zone.equals(endAligned.zone) &&
-            (normalizedUnit === "years" ||
-              normalizedUnit === "quarters" ||
-              normalizedUnit === "months" ||
-              normalizedUnit === "weeks" ||
-              normalizedUnit === "days")
-          ) {
-            const startWall = startOfNoThrow(
-              setZoneNoThrow(startAligned, FixedOffsetZone.utcInstance, { keepLocalTime: true }),
-              "day"
-            );
-            const endWall = startOfNoThrow(
-              setZoneNoThrow(endAligned, FixedOffsetZone.utcInstance, { keepLocalTime: true }),
-              "day"
-            );
-            if (startWall.isValid && endWall.isValid) {
-              return endWall.diff(startWall, normalizedUnit).get(normalizedUnit);
-            }
-          }
           if (start.isValid && end.isValid && (!startAligned.isValid || !endAligned.isValid)) {
-            return NaN;
+            return fallbackAlignedDiff(start, end, startAligned, endAligned, normalizedUnit);
           }
           return endAligned.diff(startAligned, normalizedUnit).get(normalizedUnit);
         } else return 0;
@@ -2984,15 +3082,29 @@ export default class DateTime {
    */
   toRelative(options = {}) {
     if (!this.isValid) return null;
-    const base = options.base || DateTime.fromObject({}, { zone: this.zone }),
-      padding = options.padding ? (this < base ? -options.padding : options.padding) : 0;
+    const base = options.base == null ? DateTime.fromObject({}, { zone: this.zone }) : options.base;
+    if (!DateTime.isDateTime(base) || !base.isValid) return null;
+    const padding = options.padding ? (this < base ? -options.padding : options.padding) : 0;
+    let start = base;
+    let end = this;
+    if (padding !== 0) {
+      const paddedEnd = plusNoThrow(this, padding);
+      if (paddedEnd.isValid) {
+        end = paddedEnd;
+      } else {
+        const shiftedBase = plusNoThrow(base, -padding);
+        if (shiftedBase.isValid) {
+          start = shiftedBase;
+        }
+      }
+    }
     let units = ["years", "months", "days", "hours", "minutes", "seconds"];
     let unit = options.unit;
     if (Array.isArray(options.unit)) {
       units = options.unit;
       unit = undefined;
     }
-    return diffRelative(base, this.plus(padding), {
+    return diffRelative(start, end, {
       ...options,
       numeric: "always",
       units,
@@ -3015,8 +3127,10 @@ export default class DateTime {
    */
   toRelativeCalendar(options = {}) {
     if (!this.isValid) return null;
+    const base = options.base == null ? DateTime.fromObject({}, { zone: this.zone }) : options.base;
+    if (!DateTime.isDateTime(base) || !base.isValid) return null;
 
-    return diffRelative(options.base || DateTime.fromObject({}, { zone: this.zone }), this, {
+    return diffRelative(base, this, {
       ...options,
       numeric: "auto",
       units: ["years", "months", "days"],

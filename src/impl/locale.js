@@ -394,9 +394,11 @@ class PolyNumberFormatter {
  */
 
 class PolyDateFormatter {
-  constructor(dt, intl, opts) {
+  constructor(dt, intl, opts, locale) {
     this.opts = opts;
     this.originalZone = undefined;
+    this.originalTs = dt.ts;
+    this.locale = locale || dt.locale;
 
     let z = undefined;
     if (this.opts.timeZone) {
@@ -430,7 +432,7 @@ class PolyDateFormatter {
       // Custom zones can have any offset / offsetName so we just manually
       // apply the offset and substitute the zone as needed.
       z = "UTC";
-      this.dt = dt.setZone("UTC").plus({ minutes: dt.offset });
+      this.dt = dt.offset === 0 ? dt : dt.setZone("UTC").plus({ minutes: dt.offset });
       this.originalZone = dt.zone;
     }
 
@@ -455,9 +457,16 @@ class PolyDateFormatter {
     if (this.originalZone) {
       return parts.map((part) => {
         if (part.type === "timeZoneName") {
-          const offsetName = this.originalZone.offsetName(this.dt.ts, {
-            locale: this.dt.locale,
-            format: this.opts.timeZoneName,
+          const format =
+            this.opts.timeZoneName ||
+            (this.opts.timeStyle === "full"
+              ? "long"
+              : this.opts.timeStyle === "long"
+              ? "short"
+              : undefined);
+          const offsetName = this.originalZone.offsetName(this.originalTs, {
+            locale: this.locale,
+            format,
           });
           return {
             ...part,
@@ -770,7 +779,7 @@ export default class Locale {
   }
 
   dtFormatter(dt, intlOpts = {}) {
-    return new PolyDateFormatter(dt, this.intl, intlOpts);
+    return new PolyDateFormatter(dt, this.intl, intlOpts, this.locale);
   }
 
   relFormatter(opts = {}) {

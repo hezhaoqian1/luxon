@@ -208,6 +208,17 @@ export function daysInMonth(year, month) {
   }
 }
 
+// Howard Hinnant's proleptic Gregorian days_from_civil:
+// maps (year, month, day) to exact integer day number since 1970-01-01 without Date.UTC.
+export function daysFromCivil(year, month, day) {
+  const y = year - (month <= 2 ? 1 : 0);
+  const era = Math.floor(y / 400);
+  const yoe = y - era * 400;
+  const doy = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
 // convert a calendar object to a local timestamp (epoch, but with the offset baked in)
 export function objToLocalTS(obj) {
   let d = Date.UTC(

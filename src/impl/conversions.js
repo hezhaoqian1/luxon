@@ -4,6 +4,8 @@ import {
   timeObject,
   daysInYear,
   daysInMonth,
+  daysFromCivil,
+  floorMod,
   weeksInWeekYear,
   isInteger,
   isUndefined,
@@ -22,15 +24,7 @@ function unitOutOfRange(unit, value) {
 }
 
 export function dayOfWeek(year, month, day) {
-  const d = new Date(Date.UTC(year, month - 1, day));
-
-  if (year < 100 && year >= 0) {
-    d.setUTCFullYear(d.getUTCFullYear() - 1900);
-  }
-
-  const js = d.getUTCDay();
-
-  return js === 0 ? 7 : js;
+  return floorMod(daysFromCivil(year, month, day) + 3, 7) + 1;
 }
 
 function computeOrdinal(year, month, day) {

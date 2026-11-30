@@ -531,7 +531,7 @@ export function parseDataToDateTime(
 // helps handle the details
 function toTechFormat(dt, format, allowZ = true) {
   return dt.isValid
-    ? Formatter.create(Locale.create("en-US"), {
+    ? Formatter.create(Locale.create("en-US", "latn", "gregory"), {
         allowZ,
         forceSimple: true,
       }).formatDateTimeFromString(dt, format)

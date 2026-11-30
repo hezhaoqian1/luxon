@@ -82,9 +82,9 @@ const isoRequiredExtendedZone = RegExp(
 const isoTimeBaseRegex = /(\d\d)(?::?(\d\d)(?::?(\d\d)(?:[.,](\d{1,30}))?)?)?/;
 const isoTimeRegex = RegExp(`${isoTimeBaseRegex.source}${isoExtendedZone}`);
 const isoTimeExtensionRegex = RegExp(`(?:[Tt]${isoTimeRegex.source})?`);
-const isoYmdRegex = /([+-]\d{6}|\d{4})(?:-?(\d\d)(?:-?(\d\d))?)?/;
+const isoYmdRegex = /([+-]\d{6}|\d{4})(?:-(\d\d)(?:-(\d\d))?|(\d\d)(\d\d)?)?/;
 const isoDateOnlyYmdRegex =
-  /([+-]\d{6}|\d{4}(?=-\d\d(?:-\d\d)?(?:[Zz+-]|\[)|\d{4}(?:[Zz+-]|\[)))(?:-?(\d\d)(?:-?(\d\d))?)?/;
+  /([+-]\d{6}|\d{4}(?=-\d\d(?:-\d\d)?(?:[Zz+-]|\[)|\d{4}(?:[Zz+-]|\[)))(?:-(\d\d)(?:-(\d\d))?|(\d\d)(\d\d)?)?/;
 const isoWeekRegex = /(\d{4})-?W(\d\d)(?:-?(\d))?/;
 const isoOrdinalRegex = /(\d{4})-?(\d{3})/;
 const extractISOWeekData = simpleParse("weekYear", "weekNumber", "weekday");
@@ -103,11 +103,11 @@ function int(match, pos, fallback) {
 function extractISOYmd(match, cursor) {
   const item = {
     year: int(match, cursor),
-    month: int(match, cursor + 1, 1),
-    day: int(match, cursor + 2, 1),
+    month: int(match, cursor + 1, int(match, cursor + 3, 1)),
+    day: int(match, cursor + 2, int(match, cursor + 4, 1)),
   };
 
-  return [item, null, cursor + 3];
+  return [item, null, cursor + 5];
 }
 
 function extractISOTime(match, cursor) {
@@ -380,6 +380,13 @@ export function parseISOTimeOnly(s) {
 const sqlYmdWithTimeExtensionRegex = combineRegexes(sqlYmdRegex, sqlTimeExtensionRegex);
 const sqlTimeCombinedRegex = combineRegexes(sqlTimeRegex);
 
+const extractSQLYmd = simpleParse("year", "month", "day");
+const extractSQLYmdTimeAndOffset = combineExtractors(
+  extractSQLYmd,
+  extractISOTime,
+  extractISOOffset,
+  extractIANAZone
+);
 const extractISOTimeOffsetAndIANAZone = combineExtractors(
   extractISOTime,
   extractISOOffset,
@@ -389,7 +396,7 @@ const extractISOTimeOffsetAndIANAZone = combineExtractors(
 export function parseSQL(s) {
   return parse(
     s,
-    [sqlYmdWithTimeExtensionRegex, extractISOYmdTimeAndOffset],
+    [sqlYmdWithTimeExtensionRegex, extractSQLYmdTimeAndOffset],
     [sqlTimeCombinedRegex, extractISOTimeOffsetAndIANAZone]
   );
 }

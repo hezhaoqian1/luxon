@@ -158,12 +158,14 @@ describe("DateTime#toRelative and DateTime#toRelativeCalendar boundary, padding,
               expect(minP530Fr.toRelativeCalendar({ base: baseUtcFr, unit: "hours" })).toBe(
                 formatFr(-2400473352, "hours", "auto")
               );
+              // Projecting baseUtcFr into Europe/Paris counts the exact local minute slots
+              // across the 1911-03-11 LMT (-9m21s) transition (1 extra local minute slot).
               expect(
                 minParisFr.toRelativeCalendar({
                   base: baseUtcFr,
                   unit: "minutes",
                 })
-              ).toBe(formatFr(-144028401120, "minutes", "auto"));
+              ).toBe(formatFr(-144028401121, "minutes", "auto"));
             });
           }
         });

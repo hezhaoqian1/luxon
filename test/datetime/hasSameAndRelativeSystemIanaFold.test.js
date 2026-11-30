@@ -153,7 +153,9 @@ describe("DateTime#hasSame and DateTime#toRelativeCalendar across equivalent Sys
             const dtB = DateTime.fromISO(isoB, { zone: zoneB, locale: "en-US" });
             expect(dtA.hasSame(dtB, "hour")).toBe(true);
             expect(dtB.hasSame(dtA, "hour")).toBe(true);
-            expect(dtB.toRelativeCalendar({ base: dtA, unit: "hours" })).toBe("in 0 hours");
+            // toRelativeCalendar projects base into the receiver's zone, so distinct fold
+            // occurrences 1 hour apart yield "in 1 hour" while hasSame keeps #584 semantics.
+            expect(dtB.toRelativeCalendar({ base: dtA, unit: "hours" })).toBe("in 1 hour");
             expect(Interval.fromDateTimes(dtA, dtB).hasSame("hour")).toBe(true);
           }
         });

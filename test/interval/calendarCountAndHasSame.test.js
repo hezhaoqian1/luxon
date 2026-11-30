@@ -87,7 +87,8 @@ describe("Interval#count, DateTime#toRelativeCalendar, and DateTime#hasSame DST 
           expect(havMar10.toRelativeCalendar({ base: havMar9 })).toBe("tomorrow");
           expect(havMar9.toRelativeCalendar({ base: havMar10 })).toBe("yesterday");
 
-          // Cross-zone endpoints (+14:00 -> -11:00, +24h later) must not flip negative to "yesterday"
+          // Cross-zone endpoints (+14:00 -> -11:00, +24h later): evaluated in receiver zone UTC-11,
+          // czBase is 2023-12-31T23:00-11:00 and czTarget is 2024-01-01T23:00-11:00 ("tomorrow")
           const czBase = DateTime.fromISO("2024-01-02T00:00:00+14:00", {
             setZone: true,
             locale: "en-US",
@@ -96,7 +97,7 @@ describe("Interval#count, DateTime#toRelativeCalendar, and DateTime#hasSame DST 
             setZone: true,
             locale: "en-US",
           });
-          expect(czTarget.toRelativeCalendar({ base: czBase, unit: "days" })).toBe("today");
+          expect(czTarget.toRelativeCalendar({ base: czBase, unit: "days" })).toBe("tomorrow");
         });
       });
 

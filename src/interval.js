@@ -406,28 +406,32 @@ export default class Interval {
       }
 
       // if we overrode the user's choice for setZone earlier, make up for it now
+      let convertedStart = start,
+        convertedStartIsValid = startIsValid;
       if (startIsValid && !setZone) {
         try {
-          start = start.setZone(zone);
-          startIsValid = start.isValid;
+          convertedStart = start.setZone(zone);
+          convertedStartIsValid = convertedStart.isValid;
         } catch (err) {
-          startIsValid = false;
+          convertedStartIsValid = false;
         }
       }
+      let convertedEnd = end,
+        convertedEndIsValid = endIsValid;
       if (endIsValid && !setZone) {
         try {
-          end = end.setZone(zone);
-          endIsValid = end.isValid;
+          convertedEnd = end.setZone(zone);
+          convertedEndIsValid = convertedEnd.isValid;
         } catch (err) {
-          endIsValid = false;
+          convertedEndIsValid = false;
         }
       }
 
-      if (startIsValid && endIsValid) {
-        return Interval.fromDateTimes(start, end);
+      if (convertedStartIsValid && convertedEndIsValid) {
+        return Interval.fromDateTimes(convertedStart, convertedEnd);
       }
 
-      if (startIsValid) {
+      if (convertedStartIsValid) {
         let dur;
         try {
           dur = Duration.fromISO(e, opts);
@@ -435,9 +439,17 @@ export default class Interval {
           dur = null;
         }
         if (dur && dur.isValid) {
-          return Interval.after(start, dur);
+          let computedEnd = plusNoThrow(start, dur);
+          if (!setZone && computedEnd.isValid) {
+            try {
+              computedEnd = computedEnd.setZone(zone);
+            } catch (err) {
+              return Interval.invalid("missing or invalid end");
+            }
+          }
+          return Interval.fromDateTimes(convertedStart, computedEnd);
         }
-      } else if (endIsValid) {
+      } else if (convertedEndIsValid) {
         let dur;
         try {
           dur = Duration.fromISO(s, opts);
@@ -445,7 +457,15 @@ export default class Interval {
           dur = null;
         }
         if (dur && dur.isValid) {
-          return Interval.before(end, dur);
+          let computedStart = plusNoThrow(end, dur.negate());
+          if (!setZone && computedStart.isValid) {
+            try {
+              computedStart = computedStart.setZone(zone);
+            } catch (err) {
+              return Interval.invalid("missing or invalid start");
+            }
+          }
+          return Interval.fromDateTimes(computedStart, convertedEnd);
         }
       }
     }

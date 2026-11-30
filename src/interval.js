@@ -40,6 +40,158 @@ function civilYearMonthFromDayNumber(z) {
   return { year, month };
 }
 
+const HISTORICAL_START = Date.UTC(1840, 0, 1);
+const FUTURE_BASE = Date.UTC(2100, 0, 1);
+const DAY_SKIP_OFFSET_THRESHOLD_MIN = 720;
+const TZDB_FAST_SPAN_MS = 10 * 365 * DAY_MS;
+const TZDB_DAY_SCAN_STEP_MS = 180 * DAY_MS;
+const CUSTOM_DAY_SCAN_MAX_SPAN_MS = 5 * 365 * DAY_MS;
+
+function dayNumAt(ts, offsetMin) {
+  return Math.floor((ts + Math.round(offsetMin * MINUTE_MS)) / DAY_MS);
+}
+
+// Count distinct visited local calendar days in [firstTs, lastTs], excluding any
+// calendar dates completely skipped by >= 24h forward dateline jumps (unless later revisited).
+function countVisitedDays(zone, firstTs, lastTs, firstO, lastO, dMin, dMax) {
+  const isTzdb = isBuiltinTzdbZone(zone);
+  const netJump = lastO - firstO;
+
+  if (isTzdb) {
+    if (dMax - dMin < 2 || lastTs < HISTORICAL_START || firstTs >= FUTURE_BASE) {
+      return dMax - dMin + 1;
+    }
+    if (
+      netJump < DAY_SKIP_OFFSET_THRESHOLD_MIN &&
+      Math.min(lastTs, FUTURE_BASE - 1) - Math.max(firstTs, HISTORICAL_START) <= TZDB_FAST_SPAN_MS
+    ) {
+      return dMax - dMin + 1;
+    }
+  } else if (
+    netJump < DAY_SKIP_OFFSET_THRESHOLD_MIN &&
+    lastTs - firstTs > CUSTOM_DAY_SCAN_MAX_SPAN_MS
+  ) {
+    return dMax - dMin + 1;
+  }
+
+  const scanStart = isTzdb ? Math.max(firstTs, HISTORICAL_START) : firstTs;
+  const scanEnd = isTzdb ? Math.min(lastTs, FUTURE_BASE - 1) : lastTs;
+  const scanSpan = scanEnd - scanStart;
+  let stepMs;
+  if (isTzdb) {
+    stepMs = TZDB_DAY_SCAN_STEP_MS;
+  } else if (scanSpan <= 7 * DAY_MS) {
+    stepMs = HOUR_MS;
+  } else if (scanSpan <= 60 * DAY_MS) {
+    stepMs = DAY_MS;
+  } else if (scanSpan <= CUSTOM_DAY_SCAN_MAX_SPAN_MS) {
+    stepMs = 5 * DAY_MS;
+  } else {
+    stepMs = Math.max(5 * DAY_MS, Math.floor(scanSpan / 512));
+  }
+
+  const segments = [];
+  let hasSkip = false;
+
+  if (firstTs < scanStart) {
+    segments.push([dayNumAt(firstTs, firstO), dayNumAt(scanStart - 1, firstO)]);
+  }
+
+  let curTs = scanStart;
+  let curO = curTs === firstTs ? firstO : safeZoneOffset(zone, curTs);
+  if (Number.isNaN(curO)) {
+    return NaN;
+  }
+
+  while (curTs <= scanEnd) {
+    const probe = Math.min(scanEnd, curTs + stepMs);
+    const probeO = probe === lastTs ? lastO : safeZoneOffset(zone, probe);
+    if (Number.isNaN(probeO)) {
+      return NaN;
+    }
+
+    if (Math.abs(probeO - curO) >= DAY_SKIP_OFFSET_THRESHOLD_MIN || (!isTzdb && probeO !== curO)) {
+      let subTs = curTs;
+      let subO = curO;
+      while (subTs < probe && subO !== probeO) {
+        const T = findTransition(zone, subTs, probe, subO);
+        if (Number.isNaN(T) || T <= subTs) {
+          return NaN;
+        }
+        const oBefore = T - 1 === subTs ? subO : safeZoneOffset(zone, T - 1);
+        const oAfter = safeZoneOffset(zone, T);
+        if (Number.isNaN(oBefore) || Number.isNaN(oAfter)) {
+          return NaN;
+        }
+        const dStart = dayNumAt(subTs, subO);
+        const dBefore = dayNumAt(T - 1, oBefore);
+        segments.push([Math.min(dStart, dBefore), Math.max(dStart, dBefore)]);
+        const dAfter = dayNumAt(T, oAfter);
+        if (
+          dAfter - dBefore > 1 ||
+          dAfter > dMax ||
+          dAfter < dMin ||
+          dBefore > dMax ||
+          dBefore < dMin
+        ) {
+          hasSkip = true;
+        }
+        subTs = T;
+        subO = oAfter;
+      }
+      const dSubStart = dayNumAt(subTs, subO);
+      const dSubEnd = dayNumAt(probe, probeO);
+      segments.push([Math.min(dSubStart, dSubEnd), Math.max(dSubStart, dSubEnd)]);
+    } else {
+      const dA = dayNumAt(curTs, curO);
+      const dB = dayNumAt(probe, probeO);
+      segments.push([Math.min(dA, dB), Math.max(dA, dB)]);
+    }
+
+    if (probe === scanEnd) {
+      break;
+    }
+    curTs = probe;
+    curO = probeO;
+  }
+
+  if (!hasSkip) {
+    return dMax - dMin + 1;
+  }
+
+  if (lastTs > scanEnd) {
+    const postStart = scanEnd + 1;
+    const postO = safeZoneOffset(zone, postStart);
+    if (Number.isNaN(postO)) {
+      return NaN;
+    }
+    const dPostStart = dayNumAt(postStart, postO);
+    const dPostEnd = dayNumAt(lastTs, lastO);
+    segments.push([Math.min(dPostStart, dPostEnd), Math.max(dPostStart, dPostEnd)]);
+  }
+
+  segments.push([dMin, dMin], [dMax, dMax]);
+  segments.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+  let total = 0;
+  let mergedStart = segments[0][0];
+  let mergedEnd = segments[0][1];
+  for (let i = 1; i < segments.length; i++) {
+    const seg = segments[i];
+    if (seg[0] <= mergedEnd + 1) {
+      if (seg[1] > mergedEnd) {
+        mergedEnd = seg[1];
+      }
+    } else {
+      total += mergedEnd - mergedStart + 1;
+      mergedStart = seg[0];
+      mergedEnd = seg[1];
+    }
+  }
+  total += mergedEnd - mergedStart + 1;
+  return total;
+}
+
 // checks if the start is equal to or before the end
 function validateStartEnd(start, end) {
   if (!start || !start.isValid) {
@@ -490,6 +642,9 @@ export default class Interval {
     }
 
     if (normalizedUnit === "days") {
+      if (!zone.isUniversal && firstTs < lastTs) {
+        return countVisitedDays(zone, firstTs, lastTs, firstO, lastO, dMin, dMax);
+      }
       return dMax - dMin + 1;
     }
     if (normalizedUnit === "weeks") {

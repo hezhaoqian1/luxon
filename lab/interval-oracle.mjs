@@ -53,7 +53,7 @@ const REPO_ROOT = path.resolve(__dirname, "..");
  * conventions. Always permitted by the CI gate (even under `--strict`).
  */
 export const DOCUMENTED_INTERVAL_SEMANTICS = Object.freeze({
-  // --- 4 documented Interval semantics ---
+  // --- 3 documented Interval semantics ---
   engulfs_empty_uses_endpoint_bounds: {
     status: "documented-intentional",
     method: "Interval#engulfs",
@@ -76,15 +76,6 @@ export const DOCUMENTED_INTERVAL_SEMANTICS = Object.freeze({
     reason:
       "Interval.merge preserves an isolated empty interval [t,t) that neither overlaps nor abuts any non-empty interval rather than discarding empty intervals as ∅.",
   },
-  count_days_counts_skipped_dateline_date: {
-    status: "documented-intentional",
-    method: "Interval#count",
-    docRef:
-      "src/interval.js:399-493 (JSDoc L399-407; days L463-468); test/interval/info.test.js:37-70",
-    reason:
-      "Across a 24-hour dateline skip (e.g. Pacific/Apia skipping 2011-12-30), proleptic Gregorian wall-date diff counts 3 calendar dates (Dec 29..Dec 31) even though only 2 local dates existed.",
-  },
-
   // --- 2 inherited DateTime floating-point millisecond behaviors (non-blocking P2 notes) ---
   divideEqually_fractional_ms_timestamps: {
     status: "documented-intentional",
@@ -547,8 +538,43 @@ function refCountWithTemporal(iv, unit, { firstDay = 1 } = {}) {
       const w2 = maxDate.subtract({ days: (maxDate.dayOfWeek - firstDay + 7) % 7 });
       return Math.round(w2.since(w1, { largestUnit: "days" }).days / 7) + 1;
     }
-    case "days":
-      return maxDate.since(minDate, { largestUnit: "days" }).days + 1;
+    case "days": {
+      // Exact visited local calendar days via native Temporal transition segments
+      // (excludes skipped dateline days like Pacific/Apia 2011-12-30).
+      const segments = [];
+      let segStart = firstTs;
+      let segOffsetMs = zFirst.offsetNanoseconds / 1_000_000;
+      let cur = zFirst;
+      while (true) {
+        const tr = cur.getTimeZoneTransition("next");
+        if (!tr || tr.epochMilliseconds > lastTs) break;
+        const segEnd = tr.epochMilliseconds - 1;
+        const dA = Math.floor((segStart + segOffsetMs) / ORACLE_DAY_MS);
+        const dB = Math.floor((segEnd + segOffsetMs) / ORACLE_DAY_MS);
+        segments.push([Math.min(dA, dB), Math.max(dA, dB)]);
+        segStart = tr.epochMilliseconds;
+        segOffsetMs = tr.offsetNanoseconds / 1_000_000;
+        cur = tr;
+      }
+      const dA = Math.floor((segStart + segOffsetMs) / ORACLE_DAY_MS);
+      const dB = Math.floor((lastTs + segOffsetMs) / ORACLE_DAY_MS);
+      segments.push([Math.min(dA, dB), Math.max(dA, dB)]);
+      segments.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      let total = 0;
+      let mStart = segments[0][0];
+      let mEnd = segments[0][1];
+      for (let i = 1; i < segments.length; i++) {
+        if (segments[i][0] <= mEnd + 1) {
+          if (segments[i][1] > mEnd) mEnd = segments[i][1];
+        } else {
+          total += mEnd - mStart + 1;
+          mStart = segments[i][0];
+          mEnd = segments[i][1];
+        }
+      }
+      total += mEnd - mStart + 1;
+      return total;
+    }
     default:
       throw new Error(`Unsupported unit: ${unit}`);
   }
@@ -2526,7 +2552,7 @@ function runSuiteCount({ DateTime, Interval, collector, rng, trials }) {
 
   for (let i = 0; i < Math.floor(trials / 2); i++) {
     const anchor = rng.pick(DST_ANCHORS);
-    const z = anchor.zone === "Pacific/Apia" ? "America/New_York" : anchor.zone;
+    const z = anchor.zone;
     const baseMs = DateTime.fromISO(anchor.iso, { setZone: true }).toMillis();
     const s = DateTime.fromMillis(baseMs + rng.int(-72, 24) * 3600_000 + rng.int(0, 59) * 60_000, {
       zone: z,
@@ -2606,15 +2632,16 @@ function runSuiteCount({ DateTime, Interval, collector, rng, trials }) {
       if (tc.isSkippedDate && unit === "days") {
         const existingDays = refExistingLocalDates(tc.iv);
         if (luxCount !== existingDays) {
-          collector.record("count_days_counts_skipped_dateline_date", {
-            severity: "INFO",
+          collector.record("count_days_skipped_dateline_mismatch", {
+            severity: "P0",
             method: "Interval#count",
-            summary: "Proleptic calendar-date diff across skipped dateline date",
+            summary:
+              "Interval#count('days') disagrees with existing local dates across skipped dateline date",
             example: {
               case: tc.name,
               iv: fmtInterval(tc.iv),
               luxon: luxCount,
-              prolepticCalendarDiff: refCount,
+              ref: refCount,
               actualExistingLocalDates: existingDays,
             },
           });

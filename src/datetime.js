@@ -1005,50 +1005,7 @@ function sameEffectiveZone(start, end) {
   );
 }
 
-// Exact proleptic Gregorian mean unit lengths in ms (400-year cycle = 146097 days),
-// used only when options.padding overflows even the full +-MAX_DATE representable span.
-const RELATIVE_UNIT_MS = Object.assign(Object.create(null), {
-  years: 31556952000,
-  quarters: 7889238000,
-  months: 2629746000,
-  weeks: 604800000,
-  days: DAY_MS,
-  hours: HOUR_MS,
-  minutes: MINUTE_MS,
-  seconds: 1000,
-});
-
-function clampToZoneExtreme(dt, dir) {
-  const boundary = dir > 0 ? MAX_DATE : -MAX_DATE;
-  let o = safeZoneOffset(dt.zone, boundary);
-  if (!Number.isFinite(o)) {
-    o = safeZoneOffset(dt.zone, boundary - dir * DAY_MS);
-  }
-  let limitTs = boundary;
-  if (Number.isFinite(o)) {
-    if (dir > 0 && o > 0) {
-      limitTs = MAX_DATE - Math.ceil(o * MINUTE_MS);
-    } else if (dir < 0 && o < 0) {
-      limitTs = -MAX_DATE - Math.floor(o * MINUTE_MS);
-    }
-  }
-  if ((dir > 0 && limitTs > dt.ts) || (dir < 0 && limitTs < dt.ts)) {
-    const candidate = clone(dt, { ts: limitTs });
-    if (candidate.isValid) {
-      return candidate;
-    }
-    const inwardTs = limitTs - dir * DAY_MS;
-    if ((dir > 0 && inwardTs > dt.ts) || (dir < 0 && inwardTs < dt.ts)) {
-      const fallback = clone(dt, { ts: inwardTs });
-      if (fallback.isValid) {
-        return fallback;
-      }
-    }
-  }
-  return dt;
-}
-
-function diffRelative(start, end, opts, extraPaddingMs = 0) {
+function diffRelative(start, end, opts) {
   const round = isUndefined(opts.round) ? true : opts.round,
     rounding = isUndefined(opts.rounding) ? "trunc" : opts.rounding,
     format = (c, unit) => {
@@ -1118,14 +1075,7 @@ function diffRelative(start, end, opts, extraPaddingMs = 0) {
           return endAligned.diff(startAligned, normalizedUnit).get(normalizedUnit);
         } else return 0;
       } else {
-        const baseCount = end.diff(start, unit).get(unit);
-        if (extraPaddingMs !== 0) {
-          const unitMs = RELATIVE_UNIT_MS[Duration.normalizeUnit(unit)];
-          if (unitMs) {
-            return baseCount + extraPaddingMs / unitMs;
-          }
-        }
-        return baseCount;
+        return end.diff(start, unit).get(unit);
       }
     };
 
@@ -1139,8 +1089,7 @@ function diffRelative(start, end, opts, extraPaddingMs = 0) {
       return format(count, unit);
     }
   }
-  const isPast = extraPaddingMs !== 0 ? end.ts - start.ts + extraPaddingMs < 0 : start > end;
-  return format(isPast ? -0 : 0, opts.units[opts.units.length - 1]);
+  return format(start > end ? -0 : 0, opts.units[opts.units.length - 1]);
 }
 
 function lastOpts(argList) {
@@ -3223,7 +3172,6 @@ export default class DateTime {
     const padding = rawPadding !== 0 ? (this < base ? -rawPadding : rawPadding) : 0;
     let start = base;
     let end = this;
-    let extraPaddingMs = 0;
     if (padding !== 0) {
       const paddedEnd = plusNoThrow(this, padding);
       if (paddedEnd.isValid) {
@@ -3232,20 +3180,6 @@ export default class DateTime {
         const shiftedBase = plusNoThrow(base, -padding);
         if (shiftedBase.isValid) {
           start = shiftedBase;
-        } else {
-          const clampedEnd = clampToZoneExtreme(this, padding > 0 ? 1 : -1);
-          const appliedToEnd = clampedEnd.ts - this.ts;
-          const shiftedRemBase =
-            appliedToEnd !== 0 ? plusNoThrow(base, -(padding - appliedToEnd)) : null;
-          if (shiftedRemBase && shiftedRemBase.isValid) {
-            end = clampedEnd;
-            start = shiftedRemBase;
-          } else {
-            const clampedStart = clampToZoneExtreme(base, padding > 0 ? -1 : 1);
-            end = clampedEnd;
-            start = clampedStart;
-            extraPaddingMs = padding - (end.ts - this.ts - (start.ts - base.ts));
-          }
         }
       }
     }
@@ -3255,17 +3189,12 @@ export default class DateTime {
       units = options.unit;
       unit = undefined;
     }
-    return diffRelative(
-      start,
-      end,
-      {
-        ...options,
-        numeric: "always",
-        units,
-        unit,
-      },
-      extraPaddingMs
-    );
+    return diffRelative(start, end, {
+      ...options,
+      numeric: "always",
+      units,
+      unit,
+    });
   }
 
   /**

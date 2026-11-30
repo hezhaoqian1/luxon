@@ -668,4 +668,233 @@ describe("DateTime#isInDST Southern Hemisphere, Ramadan, and historical transiti
     expect(sysWinterMax.isValid).toBe(true);
     expect(sysWinterMax.isInDST).toBe(false);
   });
+
+  test("handles ascending standard-offset shifts (summer DST merging into winter standard time) without losing summer isInDST", () => {
+    // Symmetric counterpart to descending shifts (e.g. America/Scoresbysund 2024):
+    // When a zone springs forward into summer DST and then permanently shifts eastward
+    // at autumn fall-back (keeping the same offset for winter standard time before springing
+    // forward again the next spring), the early summer portion must report isInDST === true
+    // and the winter standard portion must report isInDST === false, both cold and warm.
+    for (const [zone, preWinterIso, earlySummerIso, midSummerIso, winterStdIso, nextSummerIso] of [
+      [
+        "America/Ojinaga",
+        "2022-01-15T12:00:00",
+        "2022-03-20T12:00:00", // >350d before next spring transition (2023-03-12)
+        "2022-07-15T12:00:00",
+        "2022-12-15T12:00:00",
+        "2023-07-15T12:00:00",
+      ],
+      [
+        "America/North_Dakota/Beulah",
+        "2010-01-15T12:00:00",
+        "2010-03-20T12:00:00",
+        "2010-07-15T12:00:00",
+        "2010-12-15T12:00:00",
+        "2011-07-15T12:00:00",
+      ],
+      [
+        "America/Indiana/Petersburg",
+        "2007-01-15T12:00:00",
+        "2007-03-18T12:00:00",
+        "2007-07-15T12:00:00",
+        "2007-12-15T12:00:00",
+        "2008-07-15T12:00:00",
+      ],
+      [
+        "America/Indiana/Vincennes",
+        "2007-01-15T12:00:00",
+        "2007-03-18T12:00:00",
+        "2007-07-15T12:00:00",
+        "2007-12-15T12:00:00",
+        "2008-07-15T12:00:00",
+      ],
+      [
+        "America/Iqaluit",
+        "2000-01-15T12:00:00",
+        "2000-04-09T12:00:00",
+        "2000-07-15T12:00:00",
+        "2000-12-15T12:00:00",
+        "2001-07-15T12:00:00",
+      ],
+      [
+        "Europe/Lisbon",
+        "1992-01-15T12:00:00",
+        "1992-04-05T12:00:00",
+        "1992-07-15T12:00:00",
+        "1993-01-15T12:00:00",
+        "1993-07-15T12:00:00",
+      ],
+      [
+        "Asia/Tbilisi",
+        "1994-01-15T12:00:00",
+        "1994-04-02T12:00:00",
+        "1994-07-15T12:00:00",
+        "1995-01-15T12:00:00",
+        "1995-07-15T12:00:00",
+      ],
+      [
+        "Pacific/Easter", // Southern Hemisphere ascending shift (1981-10-11..1982-10-10)
+        "1981-07-15T12:00:00",
+        "1981-10-18T12:00:00",
+        "1982-01-15T12:00:00",
+        "1982-07-15T12:00:00",
+        "1983-01-15T12:00:00",
+      ],
+      [
+        "Africa/Algiers", // 322-day ascending shift (between 240d and 350d)
+        "1977-01-15T12:00:00",
+        "1977-05-15T12:00:00",
+        "1977-07-15T12:00:00",
+        "1978-01-15T12:00:00",
+        "1978-07-15T12:00:00",
+      ],
+    ]) {
+      const checks = [
+        [preWinterIso, false],
+        [earlySummerIso, true],
+        [midSummerIso, true],
+        [winterStdIso, false],
+        [nextSummerIso, true],
+      ];
+
+      // Cold query on every individual date
+      for (const [iso, expected] of checks) {
+        Settings.resetCaches();
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+
+      // Warm queries in forward order (early summer populates split cache for winter)
+      Settings.resetCaches();
+      for (const [iso, expected] of checks) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+
+      // Warm queries in reverse order (winter populates split cache for early summer)
+      Settings.resetCaches();
+      for (const [iso, expected] of [...checks].reverse()) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+    }
+
+    // Exact transition milliseconds on America/Ojinaga 2022:
+    // - spring forward 2022-03-13T09:00:00Z (-420 -> -360, 364d before next offset transition)
+    // - zero-offset autumn MDT -> CST shift 2022-10-30T08:00:00Z (-360 -> -360)
+    const ojinagaSpring2022 = Date.UTC(2022, 2, 13, 9, 0, 0);
+    const ojinagaAutumn2022 = Date.UTC(2022, 9, 30, 8, 0, 0);
+    for (const [ts, expected] of [
+      [ojinagaSpring2022 - 1, false],
+      [ojinagaSpring2022, true],
+      [ojinagaAutumn2022 - 1, true],
+      [ojinagaAutumn2022, false],
+    ]) {
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(ts, { zone: "America/Ojinaga" }).isInDST).toBe(expected);
+    }
+
+    // Exact zero-offset Southern Hemisphere autumn shift on Pacific/Easter 1982-03-14T03:00:00Z
+    const easterAutumn1982 = Date.UTC(1982, 2, 14, 3, 0, 0);
+    Settings.resetCaches();
+    expect(DateTime.fromMillis(easterAutumn1982 - 1, { zone: "Pacific/Easter" }).isInDST).toBe(
+      true
+    );
+    expect(DateTime.fromMillis(easterAutumn1982, { zone: "Pacific/Easter" }).isInDST).toBe(false);
+
+    // America/Nuuk 2023-2024 permanent standard-time shift (-03:00 -> -02:00) must stay false all year
+    for (const iso of ["2023-04-15T12:00:00", "2023-07-15T12:00:00", "2024-01-15T12:00:00"]) {
+      Settings.resetCaches();
+      expect(DateTime.fromISO(iso, { zone: "America/Nuuk" }).isInDST).toBe(false);
+    }
+
+    // Small non-DST LMT-to-standard ascending steps (< 20 min) must remain false
+    for (const [zone, iso] of [
+      ["Europe/Bucharest", "1931-08-15T12:00:00"], // +01:44:24 -> +02:00:00 (+15.6m LMT shift)
+      ["Europe/Moscow", "1916-08-15T12:00:00"], // +02:30:17 -> +02:31:19 (+1.03m standard shift)
+    ]) {
+      Settings.resetCaches();
+      expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(false);
+    }
+
+    // Custom Zone subclass omitting offsetName() (inherits Zone.prototype.offsetName throwing ZoneIsAbstractError)
+    // must NOT crash on a 300-day ascending staircase segment
+    const baseT = Date.UTC(2024, 0, 1, 0, 0, 0);
+    const dayMs = 86400000;
+    class AbstractOffsetNameAscendingZone extends Zone {
+      get type() {
+        return "custom-asc-abstract";
+      }
+      get name() {
+        return "Custom/AscAbstract";
+      }
+      get isUniversal() {
+        return false;
+      }
+      get isValid() {
+        return true;
+      }
+      formatOffset() {
+        return "+00:00";
+      }
+      offset(ts) {
+        if (ts < baseT) return 0;
+        if (ts < baseT + 300 * dayMs) return 60;
+        if (ts < baseT + 480 * dayMs) return 120;
+        return 60;
+      }
+      equals(other) {
+        return other instanceof AbstractOffsetNameAscendingZone;
+      }
+    }
+    const abstractAscZone = new AbstractOffsetNameAscendingZone();
+    expect(DateTime.fromMillis(baseT + 100 * dayMs, { zone: abstractAscZone }).isInDST).toBe(false);
+
+    // Custom Zone with fractional transition timestamp must terminate cleanly in findOffsetNameTransition
+    // (both the tRight - 1 < tLeft boundary AND the hi - lo === 1.5 infinite-loop guard)
+    const fracPrev = baseT + 3599999.5;
+    class FractionalAscendingZone extends Zone {
+      constructor(prevTs, nameFlipTs) {
+        super();
+        this.prevTs = prevTs;
+        this.nameFlipTs = nameFlipTs;
+      }
+      get type() {
+        return "custom-asc-frac";
+      }
+      get name() {
+        return "Custom/AscFrac";
+      }
+      get isUniversal() {
+        return false;
+      }
+      get isValid() {
+        return true;
+      }
+      formatOffset() {
+        return "+00:00";
+      }
+      offset(ts) {
+        if (ts < this.prevTs) return 0;
+        if (ts < baseT + 300 * dayMs) return 60;
+        if (ts < baseT + 480 * dayMs) return 120;
+        return 60;
+      }
+      offsetName(ts) {
+        return ts < this.nameFlipTs ? "Summer Daylight Time" : "Winter Standard Time";
+      }
+      equals(other) {
+        return (
+          other instanceof FractionalAscendingZone &&
+          other.prevTs === this.prevTs &&
+          other.nameFlipTs === this.nameFlipTs
+        );
+      }
+    }
+    const fracAscZone = new FractionalAscendingZone(fracPrev, baseT + 3600000);
+    expect(DateTime.fromMillis(fracPrev + 0.1, { zone: fracAscZone }).isInDST).toBe(true);
+    expect(DateTime.fromMillis(baseT + 3600000, { zone: fracAscZone }).isInDST).toBe(false);
+
+    const fracLoopPrev = baseT + 3599997.5;
+    const fracLoopZone = new FractionalAscendingZone(fracLoopPrev, baseT + 3599999);
+    expect(DateTime.fromMillis(fracLoopPrev + 0.1, { zone: fracLoopZone }).isInDST).toBe(true);
+    expect(DateTime.fromMillis(baseT + 3599999, { zone: fracLoopZone }).isInDST).toBe(false);
+  });
 });

@@ -1203,6 +1203,47 @@ function findOffsetTransition(zone, ts, curO, dir, maxSpanMs) {
   return null;
 }
 
+function findOffsetNameTransition(zone, lo, hi, startName) {
+  const opts = { format: "long", locale: "en-US" };
+  if (hi - lo > HOUR_MS) {
+    let hLo = Math.floor(lo / HOUR_MS);
+    let hHi = Math.floor(hi / HOUR_MS);
+    while (hHi - hLo > 1) {
+      const hMid = hLo + Math.floor((hHi - hLo) / 2);
+      if (zone.offsetName(hMid * HOUR_MS, opts) === startName) {
+        hLo = hMid;
+      } else {
+        hHi = hMid;
+      }
+    }
+    const tLeft = Math.max(lo, hLo * HOUR_MS);
+    const tRight = Math.min(hi, hHi * HOUR_MS);
+    if (tRight > tLeft) {
+      if (zone.offsetName(tRight, opts) !== startName) {
+        if (tRight - 1 < tLeft || zone.offsetName(tRight - 1, opts) === startName) {
+          return tRight;
+        }
+        lo = tLeft;
+        hi = tRight - 1;
+      } else {
+        lo = tRight;
+      }
+    }
+  }
+  while (hi - lo > 1) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (mid <= lo || mid >= hi) {
+      break;
+    }
+    if (zone.offsetName(mid, opts) === startName) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return hi;
+}
+
 function cacheDstSegment(zoneName, start, end, o, isDST) {
   if (start >= end) {
     return;
@@ -1229,7 +1270,7 @@ function computeIsInDST(zone, ts, o) {
     }
   }
   if (
-    ts >= MAX_DATE - 2 * DST_MAX_SPAN_MS &&
+    ts >= MAX_DATE - (DST_STAIR_SPAN_MS + DST_MAX_SPAN_MS) &&
     isBuiltinTzdbZone(zone) &&
     zone.offset(ts - GREGORIAN_400Y_MS) === o
   ) {
@@ -1239,7 +1280,7 @@ function computeIsInDST(zone, ts, o) {
     isBuiltinIanaZone(zone) &&
     Number.isInteger(ts) &&
     ts > -MAX_DATE + DST_STAIR_SPAN_MS &&
-    ts < MAX_DATE - 2 * DST_MAX_SPAN_MS;
+    ts < MAX_DATE - (DST_STAIR_SPAN_MS + DST_MAX_SPAN_MS);
   const cacheKey = canCache ? zone.zoneName : null;
   if (canCache) {
     const segs = dstSegmentCache.get(cacheKey);
@@ -1253,56 +1294,105 @@ function computeIsInDST(zone, ts, o) {
     }
   }
 
-  const next = findOffsetTransition(zone, ts, o, 1, DST_MAX_SPAN_MS);
+  let next = findOffsetTransition(zone, ts, o, 1, DST_MAX_SPAN_MS);
+  let prevNear = null;
   if (!next) {
-    if (canCache) {
-      const prevNear = findOffsetTransition(zone, ts, o, -1, DST_HALF_SPAN_MS);
-      const safeStart = prevNear ? prevNear.ts : ts - DST_HALF_SPAN_MS;
-      const farNext = findOffsetTransition(zone, ts + DST_MAX_SPAN_MS, o, 1, DST_HALF_SPAN_MS);
-      const safeEnd = farNext ? farNext.ts - DST_MAX_SPAN_MS : ts + DST_HALF_SPAN_MS;
-      cacheDstSegment(cacheKey, safeStart, safeEnd, o, false);
+    prevNear = findOffsetTransition(zone, ts, o, -1, DST_HALF_SPAN_MS);
+    if (prevNear && prevNear.offset < o) {
+      const remSpan = prevNear.ts + DST_STAIR_SPAN_MS - (ts + DST_MAX_SPAN_MS);
+      if (remSpan > 0 && ts + DST_MAX_SPAN_MS < MAX_DATE) {
+        next = findOffsetTransition(zone, ts + DST_MAX_SPAN_MS, o, 1, remSpan);
+      }
     }
-    return false;
+    if (!next) {
+      if (canCache) {
+        const safeStart = prevNear ? prevNear.ts : ts - DST_HALF_SPAN_MS;
+        const farNext = findOffsetTransition(zone, ts + DST_MAX_SPAN_MS, o, 1, DST_HALF_SPAN_MS);
+        const safeEnd = farNext ? farNext.ts - DST_MAX_SPAN_MS : ts + DST_HALF_SPAN_MS;
+        cacheDstSegment(cacheKey, safeStart, safeEnd, o, false);
+      }
+      return false;
+    }
   }
 
   if (next.offset > o) {
-    const prev = findOffsetTransition(zone, ts, o, -1, DST_MAX_SPAN_MS - (next.ts - ts));
+    const remBack = DST_STAIR_SPAN_MS - (next.ts - ts);
+    const prev = prevNear || (remBack > 0 ? findOffsetTransition(zone, ts, o, -1, remBack) : null);
     if (prev && prev.offset < o) {
-      const next2 = findOffsetTransition(
-        zone,
-        next.ts,
-        next.offset,
-        1,
-        DST_MAX_SPAN_MS - (next.ts - prev.ts)
-      );
-      let isDST = false;
-      if (next2 && next2.offset < next.offset && next2.ts - prev.ts < DST_MAX_SPAN_MS) {
-        if (next.offset - o >= 720 || next2.offset < o) {
-          isDST = true;
-        } else if (next2.ts - prev.ts < DST_STAIR_SHORT_MS) {
-          const next3 = findOffsetTransition(
-            zone,
-            next2.ts,
-            next2.offset,
-            1,
-            DST_STAIR_SHORT_MS - (next2.ts - prev.ts)
-          );
-          isDST = Boolean(next3 && next3.offset < o && next3.ts - prev.ts < DST_STAIR_SHORT_MS);
+      const segLen = next.ts - prev.ts;
+      if (segLen < DST_STAIR_SHORT_MS) {
+        const next2 = findOffsetTransition(zone, next.ts, next.offset, 1, DST_MAX_SPAN_MS - segLen);
+        let isDST = false;
+        if (next2 && next2.offset < next.offset && next2.ts - prev.ts < DST_MAX_SPAN_MS) {
+          if (next.offset - o >= 720 || next2.offset < o) {
+            isDST = true;
+          } else if (next2.ts - prev.ts < DST_STAIR_SHORT_MS) {
+            const next3 = findOffsetTransition(
+              zone,
+              next2.ts,
+              next2.offset,
+              1,
+              DST_STAIR_SHORT_MS - (next2.ts - prev.ts)
+            );
+            isDST = Boolean(next3 && next3.offset < o && next3.ts - prev.ts < DST_STAIR_SHORT_MS);
+          }
+        }
+        if (canCache) {
+          cacheDstSegment(cacheKey, prev.ts, next.ts, o, isDST);
+        }
+        return isDST;
+      }
+      if (segLen < DST_STAIR_SPAN_MS) {
+        const next2 = findOffsetTransition(zone, next.ts, next.offset, 1, DST_MAX_SPAN_MS);
+        if (
+          next2 &&
+          next2.offset === o &&
+          next2.ts - next.ts < DST_MAX_SPAN_MS &&
+          o - prev.offset >= 20 &&
+          typeof zone.offsetName === "function"
+        ) {
+          const nameOpts = { format: "long", locale: "en-US" };
+          let startName = null;
+          let endName = null;
+          let splitTs = null;
+          try {
+            startName = zone.offsetName(prev.ts, nameOpts);
+            endName = zone.offsetName(next.ts - 1, nameOpts);
+            if (
+              typeof startName === "string" &&
+              typeof endName === "string" &&
+              startName &&
+              endName &&
+              startName !== endName &&
+              !/standard/i.test(startName)
+            ) {
+              splitTs = findOffsetNameTransition(zone, prev.ts, next.ts - 1, startName);
+            }
+          } catch (e) {
+            splitTs = null;
+          }
+          if (splitTs !== null) {
+            if (canCache) {
+              cacheDstSegment(cacheKey, prev.ts, splitTs, o, true);
+              cacheDstSegment(cacheKey, splitTs, next.ts, o, false);
+            }
+            return ts < splitTs;
+          }
         }
       }
       if (canCache) {
-        cacheDstSegment(cacheKey, prev.ts, next.ts, o, isDST);
+        cacheDstSegment(cacheKey, prev.ts, next.ts, o, false);
       }
-      return isDST;
+      return false;
     }
     if (canCache) {
-      const safeStart = prev ? prev.ts : next.ts - DST_MAX_SPAN_MS;
+      const safeStart = prev ? prev.ts : next.ts - DST_STAIR_SPAN_MS;
       cacheDstSegment(cacheKey, safeStart, next.ts, o, false);
     }
     return false;
   }
 
-  const prev = findOffsetTransition(zone, ts, o, -1, DST_STAIR_SPAN_MS);
+  const prev = prevNear || findOffsetTransition(zone, ts, o, -1, DST_STAIR_SPAN_MS);
   if (!prev) {
     if (canCache) {
       cacheDstSegment(cacheKey, ts, next.ts, o, false);

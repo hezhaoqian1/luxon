@@ -16,10 +16,28 @@ export const SUBMINUTE_OFFSET_CUTOFF_TS = 94694400000; // 1973-01-01T00:00:00.00
 
 const periodicSubdayCache = new Map();
 const canonicalZoneCache = new Map();
-const builtinIanaNames = new WeakMap();
+const builtinIanaInstances = new WeakSet();
 const builtinSystemInstances = new WeakSet();
-let builtinIanaSpec = null;
-let builtinSystemSpec = null;
+let builtinIanaProto = null;
+let builtinSystemProto = null;
+
+export function registerBuiltinIanaZone(zone, proto) {
+  if (builtinIanaProto === null) {
+    builtinIanaProto = proto;
+  }
+  if (Object.getPrototypeOf(zone) === builtinIanaProto) {
+    builtinIanaInstances.add(zone);
+  }
+}
+
+export function registerBuiltinSystemZone(zone, proto) {
+  if (builtinSystemProto === null) {
+    builtinSystemProto = proto;
+  }
+  if (Object.getPrototypeOf(zone) === builtinSystemProto) {
+    builtinSystemInstances.add(zone);
+  }
+}
 
 function hasOwn(obj, prop) {
   return Object.prototype.hasOwnProperty.call(obj, prop);
@@ -27,82 +45,7 @@ function hasOwn(obj, prop) {
 
 function isPlainOwnValue(obj, prop, type) {
   const desc = Object.getOwnPropertyDescriptor(obj, prop);
-  return desc !== undefined && hasOwn(desc, "value") && typeof desc.value === type;
-}
-
-function getOwnValue(obj, prop) {
-  const desc = Object.getOwnPropertyDescriptor(obj, prop);
-  return desc !== undefined && hasOwn(desc, "value") ? desc.value : undefined;
-}
-
-function getOwnGetter(obj, prop) {
-  const desc = Object.getOwnPropertyDescriptor(obj, prop);
-  return desc !== undefined && hasOwn(desc, "get") && typeof desc.get === "function"
-    ? desc.get
-    : undefined;
-}
-
-function captureZoneProto(proto) {
-  return {
-    proto,
-    offset: getOwnValue(proto, "offset"),
-    offsetName: getOwnValue(proto, "offsetName"),
-    equals: getOwnValue(proto, "equals"),
-    type: getOwnGetter(proto, "type"),
-    name: getOwnGetter(proto, "name"),
-    isUniversal: getOwnGetter(proto, "isUniversal"),
-    isValid: getOwnGetter(proto, "isValid"),
-  };
-}
-
-function hasIntactZoneProto(spec) {
-  const proto = spec.proto;
-  return (
-    getOwnValue(proto, "offset") === spec.offset &&
-    getOwnValue(proto, "offsetName") === spec.offsetName &&
-    getOwnValue(proto, "equals") === spec.equals &&
-    getOwnGetter(proto, "type") === spec.type &&
-    getOwnGetter(proto, "name") === spec.name &&
-    getOwnGetter(proto, "isUniversal") === spec.isUniversal &&
-    getOwnGetter(proto, "isValid") === spec.isValid
-  );
-}
-
-export function registerBuiltinIanaZoneProto(proto) {
-  if (builtinIanaSpec === null && proto) {
-    builtinIanaSpec = captureZoneProto(proto);
-  }
-}
-
-export function registerBuiltinSystemZoneProto(proto) {
-  if (builtinSystemSpec === null && proto) {
-    builtinSystemSpec = captureZoneProto(proto);
-  }
-}
-
-export function registerBuiltinIanaZone(zone, proto) {
-  if (builtinIanaSpec === null && proto) {
-    builtinIanaSpec = captureZoneProto(proto);
-  }
-  if (
-    builtinIanaSpec !== null &&
-    Object.getPrototypeOf(zone) === builtinIanaSpec.proto &&
-    isPlainOwnValue(zone, "valid", "boolean") &&
-    zone.valid === true &&
-    isPlainOwnValue(zone, "zoneName", "string") &&
-    zone.zoneName.length > 0
-  ) {
-    builtinIanaNames.set(zone, zone.zoneName);
-  }
-}
-
-export function registerBuiltinSystemZone(zone, proto) {
-  if (builtinSystemSpec === null && proto) {
-    builtinSystemSpec = captureZoneProto(proto);
-  }
-  if (builtinSystemSpec !== null && Object.getPrototypeOf(zone) === builtinSystemSpec.proto) {
-    builtinSystemInstances.add(zone);
-  }
+  return desc !== undefined && "value" in desc && typeof desc.value === type;
 }
 
 function getBuiltinTzdbZoneKind(zone) {
@@ -110,12 +53,11 @@ function getBuiltinTzdbZoneKind(zone) {
     return null;
   }
   if (
-    builtinIanaSpec !== null &&
-    Object.getPrototypeOf(zone) === builtinIanaSpec.proto &&
-    hasIntactZoneProto(builtinIanaSpec) &&
+    builtinIanaProto !== null &&
+    builtinIanaInstances.has(zone) &&
+    Object.getPrototypeOf(zone) === builtinIanaProto &&
     !hasOwn(zone, "offset") &&
-    !hasOwn(zone, "offsetName") &&
-    !hasOwn(zone, "equals") &&
+    zone.offset === builtinIanaProto.offset &&
     !hasOwn(zone, "type") &&
     !hasOwn(zone, "name") &&
     !hasOwn(zone, "isUniversal") &&
@@ -123,19 +65,16 @@ function getBuiltinTzdbZoneKind(zone) {
     isPlainOwnValue(zone, "valid", "boolean") &&
     zone.valid === true &&
     isPlainOwnValue(zone, "zoneName", "string") &&
-    zone.zoneName.length > 0 &&
-    builtinIanaNames.get(zone) === zone.zoneName
+    zone.zoneName.length > 0
   ) {
     return "iana";
   }
   if (
-    builtinSystemSpec !== null &&
+    builtinSystemProto !== null &&
     builtinSystemInstances.has(zone) &&
-    Object.getPrototypeOf(zone) === builtinSystemSpec.proto &&
-    hasIntactZoneProto(builtinSystemSpec) &&
+    Object.getPrototypeOf(zone) === builtinSystemProto &&
     !hasOwn(zone, "offset") &&
-    !hasOwn(zone, "offsetName") &&
-    !hasOwn(zone, "equals") &&
+    zone.offset === builtinSystemProto.offset &&
     !hasOwn(zone, "type") &&
     !hasOwn(zone, "name") &&
     !hasOwn(zone, "isUniversal") &&
@@ -504,7 +443,7 @@ export function countSubDayUnitsInZone(zone, firstTs, lastTs, firstO, unitMs) {
     if (s2Start === HISTORICAL_START && s2End === FUTURE_BASE - 1) {
       const info = getPeriodicInfo(zone, zoneKind, unitMs);
       if (info.histFullCount === null) {
-        const s2O = safeZoneOffset(zone, s2Start);
+        const s2O = s2Start === firstTs ? firstO : safeZoneOffset(zone, s2Start);
         if (Number.isNaN(s2O)) {
           return NaN;
         }

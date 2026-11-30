@@ -1,5 +1,5 @@
 import { formatOffset, parseZoneInfo, isUndefined, objToLocalTS } from "../impl/util.js";
-import { registerBuiltinIanaZone, registerBuiltinIanaZoneProto } from "../impl/subdayCount.js";
+import { registerBuiltinIanaZone } from "../impl/subdayCount.js";
 import Zone from "../zone.js";
 
 const dtfCache = new Map();
@@ -253,5 +253,3 @@ export default class IANAZone extends Zone {
     return this.valid;
   }
 }
-
-registerBuiltinIanaZoneProto(IANAZone.prototype);

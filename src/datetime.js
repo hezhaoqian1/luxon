@@ -866,12 +866,11 @@ function setNoThrow(inst, values) {
     containsOrdinal = !isUndefined(normalized.ordinal),
     containsGregorYear = !isUndefined(normalized.year),
     containsGregorMD = !isUndefined(normalized.month) || !isUndefined(normalized.day),
-    containsGregor = containsGregorYear || containsGregorMD,
-    definiteWeekDef = normalized.weekYear || normalized.weekNumber;
+    containsGregor = containsGregorYear || containsGregorMD;
 
-  if ((containsGregor || containsOrdinal) && definiteWeekDef) {
+  if ((containsGregor || containsOrdinal) && settingWeekStuff) {
     throw new ConflictingSpecificationError(
-      "Can't mix weekYear/weekNumber units with year/month/day or ordinals"
+      "Can't mix weekYear/weekNumber/weekday units with year/month/day or ordinals"
     );
   }
 
@@ -1961,7 +1960,10 @@ export default class DateTime {
 
     const loc = Locale.fromObject(opts);
     const normalized = normalizeObject(obj, normalizeUnitWithLocalWeeks);
-    const { minDaysInFirstWeek, startOfWeek } = usesLocalWeekValues(normalized, loc);
+    const { minDaysInFirstWeek, startOfWeek, useLocaleWeeks } = usesLocalWeekValues(
+      normalized,
+      loc
+    );
 
     const tsNow = opts.overrideNow != null ? opts.overrideNow : Settings.now(),
       offsetNow = zoneToUse.offset(tsNow),
@@ -1970,7 +1972,7 @@ export default class DateTime {
       containsGregorYear = !isUndefined(normalized.year),
       containsGregorMD = !isUndefined(normalized.month) || !isUndefined(normalized.day),
       containsGregor = containsGregorYear || containsGregorMD,
-      definiteWeekDef = normalized.weekYear || normalized.weekNumber;
+      definiteWeekDef = !isUndefined(normalized.weekYear) || !isUndefined(normalized.weekNumber);
 
     // cases:
     // just a weekday -> this week's instance of that weekday, no worries
@@ -1988,7 +1990,8 @@ export default class DateTime {
       throw new ConflictingSpecificationError("Can't mix ordinal dates with month/day");
     }
 
-    const useWeekData = definiteWeekDef || (normalized.weekday && !containsGregor);
+    const useWeekData =
+      definiteWeekDef || (!isUndefined(normalized.weekday) && !containsGregor && !containsOrdinal);
 
     // configure ourselves to deal with gregorian dates or week stuff
     let units,
@@ -2048,16 +2051,20 @@ export default class DateTime {
         wasHole,
       });
 
-    // gregorian data + weekday serves only to validate
-    if (normalized.weekday && containsGregor && obj.weekday !== inst.weekday) {
+    if (!inst.isValid) {
+      return DateTime.invalid(inst.invalid);
+    }
+
+    // gregorian/ordinal data + weekday serves only to validate
+    if (
+      !isUndefined(normalized.weekday) &&
+      (containsGregor || containsOrdinal) &&
+      normalized.weekday !== (useLocaleWeeks ? inst.localWeekday : inst.weekday)
+    ) {
       return DateTime.invalid(
         "mismatched weekday",
         `you can't specify both a weekday of ${normalized.weekday} and a date of ${inst.toISO()}`
       );
-    }
-
-    if (!inst.isValid) {
-      return DateTime.invalid(inst.invalid);
     }
 
     return inst;

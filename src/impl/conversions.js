@@ -131,9 +131,10 @@ export function usesLocalWeekValues(obj, loc) {
     return {
       minDaysInFirstWeek: loc.getMinDaysInFirstWeek(),
       startOfWeek: loc.getStartOfWeek(),
+      useLocaleWeeks: true,
     };
   } else {
-    return { minDaysInFirstWeek: 4, startOfWeek: 1 };
+    return { minDaysInFirstWeek: 4, startOfWeek: 1, useLocaleWeeks: false };
   }
 }
 

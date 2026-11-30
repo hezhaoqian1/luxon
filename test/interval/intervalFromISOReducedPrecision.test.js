@@ -1,6 +1,6 @@
 /* global test expect describe */
 
-import { DateTime, Interval, Settings } from "../../src/luxon";
+import { DateTime, Interval, Settings, Zone } from "../../src/luxon";
 
 const NOW_SAMPLES = {
   winter: Date.UTC(2026, 0, 15, 12, 0, 0),
@@ -484,15 +484,194 @@ describe("Interval.fromISO reduced-precision end inheritance across DST and offs
           );
           Settings.throwOnInvalid = false;
 
-          // Seasonal Europe/London: summer BST preserves wall-clock start.c, while DST transitions INTO UTC+0 resolve cleanly
+          // Cross-zone reduced-precision ends after Z[IANA] inherit the written UTC date consistently
+          // (no +24h Tokyo date leak into Europe/London, Europe/Paris, America/New_York, or offset-less [UTC])
           const londonSummer = Interval.fromISO(
             "2024-07-01T22:30:00Z[Asia/Tokyo]/23:30:00+00:00[Europe/London]",
             { setZone: true }
           );
           expect(londonSummer.isValid).toBe(true);
           expect(londonSummer.end.toISO({ extendedZone: true })).toBe(
-            "2024-07-02T23:30:00.000+01:00[Europe/London]"
+            "2024-07-01T23:30:00.000+01:00[Europe/London]"
           );
+          expect(londonSummer.length("minutes")).toBe(0);
+
+          const londonSummerOffset = Interval.fromISO(
+            "2024-07-01T22:30:00Z[Asia/Tokyo]/23:45:00+01:00[Europe/London]",
+            { setZone: true }
+          );
+          expect(londonSummerOffset.isValid).toBe(true);
+          expect(londonSummerOffset.end.toISO({ extendedZone: true })).toBe(
+            "2024-07-01T23:45:00.000+01:00[Europe/London]"
+          );
+          expect(londonSummerOffset.length("minutes")).toBe(15);
+
+          // Offset-less UTC/IANA bracketed ends after Z[IANA] start (FM-1a & FM-1b)
+          for (const [iso, opts, expEnd, expMin] of [
+            [
+              "2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00[UTC]",
+              { setZone: true },
+              "2024-12-31T23:30:00.000+00:00[UTC]",
+              60,
+            ],
+            [
+              "2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00[Etc/UTC]",
+              { setZone: true },
+              "2024-12-31T23:30:00.000+00:00[Etc/UTC]",
+              60,
+            ],
+            [
+              "2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00[Europe/London]",
+              { setZone: true },
+              "2024-12-31T23:30:00.000+00:00[Europe/London]",
+              60,
+            ],
+            [
+              "2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00[Atlantic/Reykjavik]",
+              { setZone: true },
+              "2024-12-31T23:30:00.000+00:00[Atlantic/Reykjavik]",
+              60,
+            ],
+            [
+              "2025-01-01T01:30:00Z[America/New_York]/02:30:00[UTC]",
+              { setZone: true },
+              "2025-01-01T02:30:00.000+00:00[UTC]",
+              60,
+            ],
+            [
+              "2025-01-01T01:30:00Z[America/New_York]/02:30:00[UTC]",
+              { zone: "America/New_York" },
+              "2024-12-31T21:30:00.000-05:00[America/New_York]",
+              60,
+            ],
+            // DST spring-forward out of UTC+0 after Z[IANA] start (FM-2)
+            [
+              "2024-03-31T00:30:00Z[America/New_York]/02:30:00+01:00[Europe/London]",
+              { setZone: true },
+              "2024-03-31T02:30:00.000+01:00[Europe/London]",
+              60,
+            ],
+            [
+              "2024-03-31T00:30:00Z[America/New_York]/02:30:00[Europe/London]",
+              { setZone: true },
+              "2024-03-31T02:30:00.000+01:00[Europe/London]",
+              60,
+            ],
+            [
+              "2024-03-31T00:30:00Z[America/New_York]/03:30:00+02:00[Antarctica/Troll]",
+              { setZone: true },
+              "2024-03-31T03:30:00.000+02:00[Antarctica/Troll]",
+              60,
+            ],
+            // Cross-zone non-UTC ends after Z[Tokyo]
+            [
+              "2024-12-31T22:30:00Z[Asia/Tokyo]/23:45:00+01:00[Europe/Paris]",
+              { setZone: true },
+              "2024-12-31T23:45:00.000+01:00[Europe/Paris]",
+              15,
+            ],
+            [
+              "2024-12-31T22:30:00Z[Asia/Tokyo]/18:30:00-05:00[America/New_York]",
+              { setZone: true },
+              "2024-12-31T18:30:00.000-05:00[America/New_York]",
+              60,
+            ],
+            // Canonical zone aliases of start zone inherit start's local calendar date (not UTC)
+            [
+              "2024-12-31T22:30:00Z[Asia/Tokyo]/08:30:00[Japan]",
+              { setZone: true },
+              "2025-01-01T08:30:00.000+09:00[Japan]",
+              60,
+            ],
+            [
+              "2024-12-31T22:30:00Z[Australia/Lord_Howe]/10:30:00[Australia/LHI]",
+              { setZone: true },
+              "2025-01-01T10:30:00.000+11:00[Australia/LHI]",
+              60,
+            ],
+            [
+              "2024-12-31T22:30:00Z[Pacific/Chatham]/13:15:00[NZ-CHAT]",
+              { setZone: true },
+              "2025-01-01T13:15:00.000+13:45[NZ-CHAT]",
+              60,
+            ],
+            [
+              "2024-12-31T22:30:00Z[Europe/Kyiv]/01:30:00[Europe/Kiev]",
+              { setZone: true },
+              "2025-01-01T01:30:00.000+02:00[Europe/Kiev]",
+              60,
+            ],
+            // Explicit Z on alias end still inherits written UTC date
+            [
+              "2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00Z[Japan]",
+              { setZone: true },
+              "2025-01-01T08:30:00.000+09:00[Japan]",
+              60,
+            ],
+          ]) {
+            const iv = Interval.fromISO(iso, opts);
+            expect(iv.isValid).toBe(true);
+            expect(iv.end.toISO({ extendedZone: true })).toBe(expEnd);
+            expect(iv.length("minutes")).toBe(expMin);
+          }
+
+          // Minimal custom Zone subclass (omitting get type()) must not throw ZoneIsAbstractError on non-Z starts
+          class MinimalCustomZone extends Zone {
+            get isValid() {
+              return true;
+            }
+            get isUniversal() {
+              return true;
+            }
+            get name() {
+              return "MinimalCustom";
+            }
+            offset() {
+              return 120;
+            }
+            offsetName() {
+              return "MCZ";
+            }
+            formatOffset() {
+              return "+02:00";
+            }
+            equals(other) {
+              return other === this;
+            }
+          }
+          const customZone = new MinimalCustomZone();
+          for (const iso of [
+            "2024-01-01T10:00/12:00+02:00",
+            "2024-01-01T10:00/12:00[Europe/Paris]",
+          ]) {
+            const iv = Interval.fromISO(iso, { zone: customZone, setZone: true });
+            expect(iv.isValid).toBe(true);
+          }
+
+          // +-MAX_DATE boundaries under Settings.throwOnInvalid = true must not throw
+          Settings.throwOnInvalid = true;
+          const maxBoundIv = Interval.fromISO(
+            "+275760-09-13T00:00:00.000Z[America/New_York]/00:00:00[UTC]",
+            { setZone: true }
+          );
+          expect(maxBoundIv.isValid).toBe(true);
+          expect(maxBoundIv.length("milliseconds")).toBe(0);
+
+          const minBoundIv = Interval.fromISO(
+            "-271821-04-20T00:00:00.000Z[Asia/Tokyo]/01:00:00[UTC]",
+            { setZone: true }
+          );
+          expect(minBoundIv.isValid).toBe(true);
+          expect(minBoundIv.length("hours")).toBe(1);
+          Settings.throwOnInvalid = false;
+
+          // Winter-start -> summer-end symmetry for seasonal UTC+0 IANA zone (inherits UTC year 2023 consistently)
+          const londonWinterToSummer = Interval.fromISO(
+            "2023-12-31T22:30:00Z[Asia/Tokyo]/07-01T23:30:00+00:00[Europe/London]",
+            { setZone: true }
+          );
+          expect(londonWinterToSummer.isValid).toBe(false);
+          expect(londonWinterToSummer.invalidReason).toBe("end before start");
 
           const londonFallBack = Interval.fromISO(
             "2024-10-27T00:30:00Z[America/New_York]/01:30:00+00:00[Europe/London]",

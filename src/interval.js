@@ -15,6 +15,7 @@ import {
   findTransition,
   countSubDayUnitsInZone,
   isBuiltinTzdbZone,
+  getBuiltinCanonicalZoneName,
   resetSubdayCache,
 } from "./impl/subdayCount.js";
 
@@ -224,61 +225,33 @@ export default class Interval {
       let end, endIsValid;
       try {
         const [vals, parsedZone, specificOffset, isUTC] = parseISOIntervalEnd(e);
-        const endIsUTC = Boolean(
-          isUTC ||
-            (specificOffset === 0 &&
-              parsedZone &&
-              (parsedZone.type === "fixed" ||
-                (startIsValid && parsedZone.isValid && parsedZone.offset(start.valueOf()) === 0)))
-        );
-        const parseEndWith = (overrideNowObj) =>
-          parseDataToDateTime(
-            vals,
-            parsedZone,
-            {
-              ...restOpts,
-              overrideNow: startIsValid ? start.valueOf() : null,
-              overrideNowObj,
-              zone: startIsValid ? start.zone : zone,
-              setZone: true,
-            },
-            "ISO 8601 Interval end",
-            e,
-            specificOffset,
-            isUTC
-          );
-        if (
-          !endIsUTC &&
-          startIsValid &&
-          startIsUTC &&
-          start.offset !== 0 &&
-          specificOffset === 0 &&
-          parsedZone &&
-          parsedZone.type !== "fixed" &&
-          parsedZone.isValid
-        ) {
-          let probed = null;
-          try {
-            probed = parseEndWith(start.toUTC().c);
-          } catch (err) {
-            probed = null;
+        let useStartUTC = false;
+        if (startIsValid && startIsUTC && start.offset !== 0 && parsedZone) {
+          if (isUTC) {
+            useStartUTC = true;
+          } else if (!parsedZone.equals(start.zone)) {
+            const endCanonical = getBuiltinCanonicalZoneName(parsedZone);
+            useStartUTC =
+              endCanonical === null || endCanonical !== getBuiltinCanonicalZoneName(start.zone);
           }
-          if (probed && probed.isValid && probed.offset === 0) {
-            end = probed;
-            endIsValid = true;
-          } else {
-            end = parseEndWith(start.c);
-            endIsValid = end.isValid;
-          }
-        } else {
-          const overrideNowObj = startIsValid
-            ? startIsUTC && endIsUTC && start.offset !== 0
-              ? start.toUTC().c
-              : start.c
-            : null;
-          end = parseEndWith(overrideNowObj);
-          endIsValid = end.isValid;
         }
+        const overrideNowObj = startIsValid ? (useStartUTC ? start.toUTC().c : start.c) : null;
+        end = parseDataToDateTime(
+          vals,
+          parsedZone,
+          {
+            ...restOpts,
+            overrideNow: startIsValid ? start.valueOf() : null,
+            overrideNowObj,
+            zone: startIsValid ? start.zone : zone,
+            setZone: true,
+          },
+          "ISO 8601 Interval end",
+          e,
+          specificOffset,
+          isUTC
+        );
+        endIsValid = end.isValid;
       } catch (e) {
         endIsValid = false;
       }

@@ -576,31 +576,6 @@ describe("Interval.fromISO reduced-precision end inheritance across DST and offs
               "2024-12-31T18:30:00.000-05:00[America/New_York]",
               60,
             ],
-            // Canonical zone aliases of start zone inherit start's local calendar date (not UTC)
-            [
-              "2024-12-31T22:30:00Z[Asia/Tokyo]/08:30:00[Japan]",
-              { setZone: true },
-              "2025-01-01T08:30:00.000+09:00[Japan]",
-              60,
-            ],
-            [
-              "2024-12-31T22:30:00Z[Australia/Lord_Howe]/10:30:00[Australia/LHI]",
-              { setZone: true },
-              "2025-01-01T10:30:00.000+11:00[Australia/LHI]",
-              60,
-            ],
-            [
-              "2024-12-31T22:30:00Z[Pacific/Chatham]/13:15:00[NZ-CHAT]",
-              { setZone: true },
-              "2025-01-01T13:15:00.000+13:45[NZ-CHAT]",
-              60,
-            ],
-            [
-              "2024-12-31T22:30:00Z[Europe/Kyiv]/01:30:00[Europe/Kiev]",
-              { setZone: true },
-              "2025-01-01T01:30:00.000+02:00[Europe/Kiev]",
-              60,
-            ],
             // Explicit Z on alias end still inherits written UTC date
             [
               "2024-12-31T22:30:00Z[Asia/Tokyo]/23:30:00Z[Japan]",

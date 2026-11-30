@@ -15,7 +15,6 @@ import {
   findTransition,
   countSubDayUnitsInZone,
   isBuiltinTzdbZone,
-  getBuiltinCanonicalZoneName,
   resetSubdayCache,
 } from "./impl/subdayCount.js";
 
@@ -225,16 +224,13 @@ export default class Interval {
       let end, endIsValid;
       try {
         const [vals, parsedZone, specificOffset, isUTC] = parseISOIntervalEnd(e);
-        let useStartUTC = false;
-        if (startIsValid && startIsUTC && start.offset !== 0 && parsedZone) {
-          if (isUTC) {
-            useStartUTC = true;
-          } else if (!parsedZone.equals(start.zone)) {
-            const endCanonical = getBuiltinCanonicalZoneName(parsedZone);
-            useStartUTC =
-              endCanonical === null || endCanonical !== getBuiltinCanonicalZoneName(start.zone);
-          }
-        }
+        const useStartUTC = Boolean(
+          startIsValid &&
+            startIsUTC &&
+            start.offset !== 0 &&
+            parsedZone &&
+            (isUTC || !parsedZone.equals(start.zone))
+        );
         const overrideNowObj = startIsValid ? (useStartUTC ? start.toUTC().c : start.c) : null;
         end = parseDataToDateTime(
           vals,

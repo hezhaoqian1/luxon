@@ -18,68 +18,24 @@ const periodicSubdayCache = new Map();
 const canonicalZoneCache = new Map();
 const builtinIanaInstances = new WeakSet();
 const builtinSystemInstances = new WeakSet();
-let builtinIanaProto = null;
-let builtinSystemProto = null;
 
 export function registerBuiltinIanaZone(zone, proto) {
-  if (builtinIanaProto === null) {
-    builtinIanaProto = proto;
-  }
-  if (Object.getPrototypeOf(zone) === builtinIanaProto) {
+  if (Object.getPrototypeOf(zone) === proto) {
     builtinIanaInstances.add(zone);
   }
 }
 
 export function registerBuiltinSystemZone(zone, proto) {
-  if (builtinSystemProto === null) {
-    builtinSystemProto = proto;
-  }
-  if (Object.getPrototypeOf(zone) === builtinSystemProto) {
+  if (Object.getPrototypeOf(zone) === proto) {
     builtinSystemInstances.add(zone);
   }
 }
 
-function hasOwn(obj, prop) {
-  return Object.prototype.hasOwnProperty.call(obj, prop);
-}
-
-function isPlainOwnValue(obj, prop, type) {
-  const desc = Object.getOwnPropertyDescriptor(obj, prop);
-  return desc !== undefined && "value" in desc && typeof desc.value === type;
-}
-
 function getBuiltinTzdbZoneKind(zone) {
-  if (!zone || typeof zone !== "object") {
-    return null;
-  }
-  if (
-    builtinIanaProto !== null &&
-    builtinIanaInstances.has(zone) &&
-    Object.getPrototypeOf(zone) === builtinIanaProto &&
-    !hasOwn(zone, "offset") &&
-    zone.offset === builtinIanaProto.offset &&
-    !hasOwn(zone, "type") &&
-    !hasOwn(zone, "name") &&
-    !hasOwn(zone, "isUniversal") &&
-    !hasOwn(zone, "isValid") &&
-    isPlainOwnValue(zone, "valid", "boolean") &&
-    zone.valid === true &&
-    isPlainOwnValue(zone, "zoneName", "string") &&
-    zone.zoneName.length > 0
-  ) {
+  if (builtinIanaInstances.has(zone) && zone.valid) {
     return "iana";
   }
-  if (
-    builtinSystemProto !== null &&
-    builtinSystemInstances.has(zone) &&
-    Object.getPrototypeOf(zone) === builtinSystemProto &&
-    !hasOwn(zone, "offset") &&
-    zone.offset === builtinSystemProto.offset &&
-    !hasOwn(zone, "type") &&
-    !hasOwn(zone, "name") &&
-    !hasOwn(zone, "isUniversal") &&
-    !hasOwn(zone, "isValid")
-  ) {
+  if (builtinSystemInstances.has(zone)) {
     return "system";
   }
   return null;

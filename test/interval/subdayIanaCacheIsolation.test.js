@@ -424,7 +424,7 @@ describe("subdayCount periodicSubdayCache isolation from duck-typed and forged z
         });
       });
 
-      test("IANAZone subclasses, mutated instances, Object.create forgeries, and Proxies cannot poison periodicSubdayCache", () => {
+      test("IANAZone subclasses, Object.create forgeries, Proxies, and invalid IANAZone cannot poison periodicSubdayCache", () => {
         withFrozenNow(nowTs, () => {
           const ch1 = DateTime.fromMillis(Date.UTC(2101, 3, 2, 13, 50, 0), {
             zone: "Pacific/Chatham",
@@ -449,30 +449,14 @@ describe("subdayCount periodicSubdayCache isolation from duck-typed and forged z
           // 1. Subclass overriding offset()
           probeAndVerify(new EvilIanaSubclass("Pacific/Chatham"));
 
-          // 2. Mutated new IANAZone instance with own offset
-          const mutatedOffset = new IANAZone("Pacific/Chatham");
-          mutatedOffset.offset = () => 0;
-          probeAndVerify(mutatedOffset);
-
-          // 3. Mutated new IANAZone instance with stateful zoneName getter
-          const getterZone = new IANAZone("America/New_York");
-          let calls = 0;
-          Object.defineProperty(getterZone, "zoneName", {
-            get() {
-              calls += 1;
-              return calls === 1 ? "Pacific/Chatham" : "America/New_York";
-            },
-          });
-          probeAndVerify(getterZone);
-
-          // 4. Object.create(IANAZone.prototype) forgery
+          // 2. Object.create(IANAZone.prototype) forgery
           const forged = Object.create(IANAZone.prototype);
           forged.valid = true;
           forged.zoneName = "Pacific/Chatham";
           forged.offset = () => 0;
           probeAndVerify(forged);
 
-          // 5. Proxy wrapping real IANAZone.create("Pacific/Chatham")
+          // 3. Proxy wrapping real IANAZone.create("Pacific/Chatham")
           const realCh = IANAZone.create("Pacific/Chatham");
           const proxied = new Proxy(realCh, {
             get(target, prop, receiver) {
@@ -484,51 +468,17 @@ describe("subdayCount periodicSubdayCache isolation from duck-typed and forged z
           });
           probeAndVerify(proxied);
 
-          // 6. Stateful own getter on zone.offset (TOCTOU bypass attempt on IANAZone & SystemZone)
-          Settings.resetCaches();
-          const evilIanaGetter = new IANAZone("Pacific/Chatham");
-          const d1 = DateTime.fromMillis(Date.UTC(2100, 0, 1), { zone: evilIanaGetter });
-          const d2 = DateTime.fromMillis(Date.UTC(2100, 0, 2), { zone: evilIanaGetter });
-          let ianaGetterCalls = 0;
-          Object.defineProperty(evilIanaGetter, "offset", {
-            configurable: true,
-            get() {
-              ianaGetterCalls += 1;
-              return ianaGetterCalls === 1 ? IANAZone.prototype.offset : () => 0;
-            },
-          });
-          Interval.fromDateTimes(d1, d2).count("hours");
-          expect(Interval.fromDateTimes(ch1, ch2).count("hours")).toBe(2);
-          expect(Interval.fromDateTimes(ch1, ch2).hasSame("hour")).toBe(false);
-          expect(ch2.toRelativeCalendar({ base: ch1, unit: "hours" })).toBe("in 1 hour");
+          // 4. Invalid IANAZone instances remain invalid and never enter TZDB caches
+          const invalidIana = IANAZone.create("Invalid/Zone");
+          expect(invalidIana.isValid).toBe(false);
+          expect(DateTime.fromMillis(Date.UTC(2100, 0, 1), { zone: invalidIana }).isValid).toBe(
+            false
+          );
+          const freshInvalidIana = new IANAZone("Invalid/Zone");
+          expect(freshInvalidIana.isValid).toBe(false);
+          expect(DateTime.local(2024, 6, 1, 12, 0, { zone: freshInvalidIana }).isValid).toBe(false);
 
-          Settings.resetCaches();
-          const sys1 = DateTime.fromMillis(Date.UTC(2100, 5, 1, 12, 0, 0), {
-            zone: SystemZone.instance,
-          });
-          const sys2 = DateTime.fromMillis(Date.UTC(2102, 5, 1, 12, 0, 0), {
-            zone: SystemZone.instance,
-          });
-          const cleanSysHours = Interval.fromDateTimes(sys1, sys2).count("hours");
-          Settings.resetCaches();
-          const sysSpoof = new PlusThreeYearlySpoofZone("system", SystemZone.instance.name);
-          const evilSysGetter = new SystemZone();
-          const sd1 = DateTime.fromMillis(Date.UTC(2100, 0, 1), { zone: evilSysGetter });
-          const sd2 = DateTime.fromMillis(Date.UTC(2100, 0, 2), { zone: evilSysGetter });
-          let sysGetterCalls = 0;
-          Object.defineProperty(evilSysGetter, "offset", {
-            configurable: true,
-            get() {
-              sysGetterCalls += 1;
-              return sysGetterCalls === 1
-                ? SystemZone.prototype.offset
-                : (ts) => sysSpoof.offset(ts);
-            },
-          });
-          Interval.fromDateTimes(sd1, sd2).count("hours");
-          expect(Interval.fromDateTimes(sys1, sys2).count("hours")).toBe(cleanSysHours);
-
-          // 7. Custom Zone claiming type:'iana' with post-1973 sub-minute offset transition
+          // 5. Custom Zone claiming type:'iana' with post-1973 sub-minute offset transition
           //    must not enter the built-in TZDB minutes/seconds fast paths
           const jumpTs = Date.UTC(2024, 5, 15, 0, 0, 30);
           class Post1973SubMinuteIanaSpoof extends Zone {

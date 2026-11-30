@@ -6,28 +6,23 @@ const dtfCache = new Map();
 function makeDTF(zoneName) {
   let dtf = dtfCache.get(zoneName);
   if (dtf === undefined) {
-    dtf = new Intl.DateTimeFormat(
-      "en-US",
-      Object.assign(Object.create(null), {
-        hour12: false,
-        timeZone: zoneName,
-        calendar: "gregory",
-        numberingSystem: "latn",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        era: "short",
-      })
-    );
+    dtf = new Intl.DateTimeFormat("en-US", {
+      hour12: false,
+      timeZone: zoneName,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      era: "short",
+    });
     dtfCache.set(zoneName, dtf);
   }
   return dtf;
 }
 
-const typeToPos = Object.assign(Object.create(null), {
+const typeToPos = {
   year: 0,
   month: 1,
   day: 2,
@@ -35,7 +30,7 @@ const typeToPos = Object.assign(Object.create(null), {
   hour: 4,
   minute: 5,
   second: 6,
-});
+};
 
 function hackyOffset(dtf, date) {
   const formatted = dtf.format(date).replace(/\u200E/g, ""),
@@ -127,10 +122,7 @@ export default class IANAZone extends Zone {
       return null;
     }
     try {
-      return new Intl.DateTimeFormat(
-        "en-US",
-        Object.assign(Object.create(null), { timeZone: zone })
-      ).resolvedOptions().timeZone;
+      return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
     } catch (e) {
       return null;
     }

@@ -409,7 +409,16 @@ function inSameCalendarUnit(candC, origC, normalizedUnit, nextLocalTS) {
   }
 }
 
+function normalizeSubdayTs(ts, o) {
+  if (Number.isInteger(ts)) {
+    return ts + 0;
+  }
+  const oMs = Math.round(o * MINUTE_MS);
+  return Math.trunc(ts + oMs) - oMs + 0;
+}
+
 function findSubdayStart(ts, o, c, tz, normalizedUnit) {
+  const baseTs = normalizeSubdayTs(ts, o);
   const msIntoUnit =
     normalizedUnit === "hours"
       ? (c.minute * 60 + c.second) * 1000 + c.millisecond
@@ -418,10 +427,10 @@ function findSubdayStart(ts, o, c, tz, normalizedUnit) {
       : c.millisecond;
 
   if (msIntoUnit === 0) {
-    return [ts, o];
+    return [baseTs, o];
   }
 
-  const naiveStart = ts - msIntoUnit;
+  const naiveStart = baseTs - msIntoUnit;
   if (naiveStart < -MAX_DATE || naiveStart > MAX_DATE) {
     return [NaN, NaN];
   }
@@ -438,7 +447,7 @@ function findSubdayStart(ts, o, c, tz, normalizedUnit) {
   }
 
   let lo = naiveStart;
-  let hi = ts;
+  let hi = baseTs;
   while (hi - lo >= 2) {
     const mid = lo + Math.floor((hi - lo) / 2);
     if (tz.offset(mid) === o) {
@@ -451,6 +460,7 @@ function findSubdayStart(ts, o, c, tz, normalizedUnit) {
 }
 
 function findSubdayEnd(ts, o, c, tz, normalizedUnit) {
+  const baseTs = normalizeSubdayTs(ts, o);
   const msRemaining =
     normalizedUnit === "hours"
       ? ((59 - c.minute) * 60 + (59 - c.second)) * 1000 + (999 - c.millisecond)
@@ -459,10 +469,10 @@ function findSubdayEnd(ts, o, c, tz, normalizedUnit) {
       : 999 - c.millisecond;
 
   if (msRemaining === 0) {
-    return [ts, o];
+    return [baseTs, o];
   }
 
-  const naiveEnd = ts + msRemaining;
+  const naiveEnd = baseTs + msRemaining;
   if (naiveEnd < -MAX_DATE || naiveEnd > MAX_DATE) {
     return [NaN, NaN];
   }
@@ -478,7 +488,7 @@ function findSubdayEnd(ts, o, c, tz, normalizedUnit) {
     return [NaN, NaN];
   }
 
-  let lo = ts;
+  let lo = baseTs;
   let hi = naiveEnd;
   while (hi - lo >= 2) {
     const mid = lo + Math.floor((hi - lo) / 2);
@@ -893,7 +903,9 @@ function startOfNoThrow(inst, unit, { useLocaleWeeks = false } = {}) {
 
   const normalizedUnit = Duration.normalizeUnit(unit);
   if (normalizedUnit === "milliseconds") {
-    return inst;
+    return Number.isInteger(inst.ts)
+      ? inst
+      : clone(inst, { ts: normalizeSubdayTs(inst.ts, inst.o), o: inst.o, wasHole: false });
   }
 
   if (normalizedUnit === "hours" || normalizedUnit === "minutes" || normalizedUnit === "seconds") {
@@ -959,13 +971,13 @@ function alignedUnitTs(dt, aligned, normalizedUnit, startOfWeek = 1) {
       localTS = daysFromCivil(c.year, c.month, c.day) * DAY_MS;
       break;
     case "hours":
-      return dt.ts - ((c.minute * 60 + c.second) * 1000 + c.millisecond);
+      return normalizeSubdayTs(dt.ts, dt.o) - ((c.minute * 60 + c.second) * 1000 + c.millisecond);
     case "minutes":
-      return dt.ts - (c.second * 1000 + c.millisecond);
+      return normalizeSubdayTs(dt.ts, dt.o) - (c.second * 1000 + c.millisecond);
     case "seconds":
-      return dt.ts - c.millisecond;
+      return normalizeSubdayTs(dt.ts, dt.o) - c.millisecond;
     default:
-      return dt.ts;
+      return normalizeSubdayTs(dt.ts, dt.o);
   }
   return localTS - Math.round(dt.o * MINUTE_MS);
 }
@@ -2837,7 +2849,13 @@ export default class DateTime {
 
     const normalizedUnit = Duration.normalizeUnit(unit);
     if (normalizedUnit === "milliseconds") {
-      return this;
+      return Number.isInteger(this.ts)
+        ? this
+        : cloneOrInvalid(this, {
+            ts: normalizeSubdayTs(this.ts, this.o),
+            o: this.o,
+            wasHole: false,
+          });
     }
 
     if (

@@ -1296,15 +1296,15 @@ function computeIsInDST(zone, ts, o) {
       if (next2 && next2.offset < next.offset && next2.ts - prev.ts < DST_MAX_SPAN_MS) {
         if (next.offset - o >= 720 || next2.offset < o) {
           isDST = true;
-        } else {
+        } else if (next2.ts - prev.ts < DST_STAIR_SHORT_MS) {
           const next3 = findOffsetTransition(
             zone,
             next2.ts,
             next2.offset,
             1,
-            DST_MAX_SPAN_MS - (next2.ts - prev.ts)
+            DST_STAIR_SHORT_MS - (next2.ts - prev.ts)
           );
-          isDST = Boolean(next3 && next3.offset < o && next3.ts - prev.ts < DST_MAX_SPAN_MS);
+          isDST = Boolean(next3 && next3.offset < o && next3.ts - prev.ts < DST_STAIR_SHORT_MS);
         }
       }
       if (canCache) {

@@ -587,6 +587,44 @@ describe("DateTime#isInDST Southern Hemisphere, Ramadan, and historical transiti
       expect(DateTime.fromISO(ascDstIso, { zone }).plus({ days: 2 }).isInDST).toBe(true);
     }
 
+    // 1b. Atlantic/Azores 1992-12-27..1993-03-28 shifted winter standard time from AZOT (-01:00)
+    // to WET (+00:00) before WEST (+01:00) and AZOST (+00:00), spanning 273d (> 240d), so WET
+    // must be false while genuine 1942-1945 Azores Double Summer Time ascending legs stay true.
+    for (const [iso, expected] of [
+      ["1992-11-15T12:00:00", false],
+      ["1993-01-15T12:00:00", false],
+      ["1993-05-15T12:00:00", true],
+      ["1993-08-15T12:00:00", true],
+      ["1993-11-15T12:00:00", false],
+      ["1942-04-01T12:00:00", true],
+      ["1943-04-01T12:00:00", true],
+      ["1944-04-01T12:00:00", true],
+      ["1945-04-01T12:00:00", true],
+    ]) {
+      Settings.resetCaches();
+      expect(DateTime.fromISO(iso, { zone: "Atlantic/Azores" }).isInDST).toBe(expected);
+      expect(DateTime.fromISO(iso, { zone: "Atlantic/Azores" }).plus({ days: 1 }).isInDST).toBe(
+        expected
+      );
+    }
+    const azoresWetStart = Date.UTC(1992, 11, 27, 2, 0, 0);
+    const azoresWestStart = Date.UTC(1993, 2, 28, 1, 0, 0);
+    const azoresAzostStart = Date.UTC(1993, 5, 17, 1, 0, 0);
+    const azoresAzotReturn = Date.UTC(1993, 8, 26, 1, 0, 0);
+    for (const [ts, expected] of [
+      [azoresWetStart - 1, false],
+      [azoresWetStart, false],
+      [azoresWestStart - 1, false],
+      [azoresWestStart, true],
+      [azoresAzostStart - 1, true],
+      [azoresAzostStart, true],
+      [azoresAzotReturn - 1, true],
+      [azoresAzotReturn, false],
+    ]) {
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(ts, { zone: "Atlantic/Azores" }).isInDST).toBe(expected);
+    }
+
     // 2. Permanent downward standard-time shifts are NOT DST (Asia/Tehran 1978, America/Goose_Bay 1965),
     // while descending Double Summer Time without return to the intermediate level IS DST (Europe/Moscow 1919)
     for (const [zone, iso, expected] of [

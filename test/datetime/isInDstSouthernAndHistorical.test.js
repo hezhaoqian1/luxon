@@ -234,7 +234,11 @@ describe("DateTime#isInDST Southern Hemisphere, Ramadan, and historical transiti
       expect(DateTime.fromISO("2017-01-14T12:00:00", { zone: "America/Coyhaique" }).isInDST).toBe(
         true
       );
+      // 2024-12-15 was Chile Summer Time before Aysén switched to permanent UTC-3 on 2025-03-20
       expect(DateTime.fromISO("2024-12-15T12:00:00", { zone: "America/Coyhaique" }).isInDST).toBe(
+        true
+      );
+      expect(DateTime.fromISO("2025-12-15T12:00:00", { zone: "America/Coyhaique" }).isInDST).toBe(
         false
       );
     }
@@ -896,5 +900,597 @@ describe("DateTime#isInDST Southern Hemisphere, Ramadan, and historical transiti
     const fracLoopZone = new FractionalAscendingZone(fracLoopPrev, baseT + 3599999);
     expect(DateTime.fromMillis(fracLoopPrev + 0.1, { zone: fracLoopZone }).isInDST).toBe(true);
     expect(DateTime.fromMillis(baseT + 3599999, { zone: fracLoopZone }).isInDST).toBe(false);
+  });
+
+  test("splits descending standard-offset DST shifts via exact offset-name transition and rejects all-standard descending segments", () => {
+    // Real descending staircase zones with short/varying winter valleys:
+    // winter standard time merges into summer DST at identical offset before autumn fall-back.
+    for (const [zone, flipTs, checks] of [
+      [
+        "Europe/Moscow",
+        Date.UTC(1991, 2, 30, 23, 0, 0),
+        [
+          ["1991-02-15T12:00:00", false],
+          ["1991-03-15T12:00:00", false],
+          ["1991-06-15T12:00:00", true],
+          ["1991-11-15T12:00:00", false],
+        ],
+      ],
+      [
+        "Asia/Almaty",
+        Date.UTC(1991, 2, 30, 20, 0, 0),
+        [
+          ["1991-02-15T12:00:00", false],
+          ["1991-03-15T12:00:00", false],
+          ["1991-06-15T12:00:00", true],
+          ["1991-11-15T12:00:00", false],
+        ],
+      ],
+      [
+        "America/Scoresbysund",
+        Date.UTC(2024, 2, 31, 1, 0, 0),
+        [
+          ["2024-01-15T12:00:00", false],
+          ["2024-03-15T12:00:00", false],
+          ["2024-06-15T12:00:00", true],
+          ["2024-11-15T12:00:00", false],
+        ],
+      ],
+      [
+        "Europe/Lisbon",
+        Date.UTC(1996, 2, 31, 1, 0, 0),
+        [
+          ["1996-02-15T12:00:00", false],
+          ["1996-03-15T12:00:00", false],
+          ["1996-07-15T12:00:00", true],
+          ["1996-11-15T12:00:00", false],
+        ],
+      ],
+      [
+        "America/Cambridge_Bay",
+        Date.UTC(2001, 3, 1, 9, 0, 0),
+        [
+          ["2001-02-15T12:00:00", false],
+          ["2001-03-15T12:00:00", false],
+          ["2001-07-15T12:00:00", true],
+          ["2001-11-15T12:00:00", false],
+        ],
+      ],
+      [
+        "Atlantic/Stanley",
+        Date.UTC(1985, 8, 15, 3, 0, 0),
+        [
+          ["1985-07-15T12:00:00", false],
+          ["1985-09-10T12:00:00", false],
+          ["1985-12-15T12:00:00", true],
+          ["1986-06-15T12:00:00", false],
+        ],
+      ],
+      [
+        "Asia/Baku",
+        Date.UTC(1991, 2, 30, 22, 0, 0),
+        [
+          ["1991-02-15T12:00:00", false],
+          ["1991-03-15T12:00:00", false],
+          ["1991-06-15T12:00:00", true],
+          ["1991-11-15T12:00:00", false],
+        ],
+      ],
+    ]) {
+      // Cold queries on monthly dates + exact transition milliseconds
+      for (const [iso, expected] of checks) {
+        Settings.resetCaches();
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(false);
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(true);
+
+      // Warm forward order
+      Settings.resetCaches();
+      for (const [iso, expected] of checks) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(false);
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(true);
+
+      // Warm reverse order
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(true);
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(false);
+      for (const [iso, expected] of [...checks].reverse()) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+    }
+
+    // Exact autumn fall-back on Europe/Moscow 1991-09-29T00:00:00Z
+    const moscowFall1991 = Date.UTC(1991, 8, 29, 0, 0, 0);
+    Settings.resetCaches();
+    expect(DateTime.fromMillis(moscowFall1991 - 1, { zone: "Europe/Moscow" }).isInDST).toBe(true);
+    expect(DateTime.fromMillis(moscowFall1991, { zone: "Europe/Moscow" }).isInDST).toBe(false);
+
+    // All-standard 240..400d descending segments (no DST observed that year):
+    // Africa/Algiers 1979 (398.9d CEST->CET->WET) and Europe/Istanbul 1984 (396d)
+    for (const [zone, isos] of [
+      [
+        "Africa/Algiers",
+        [
+          "1979-01-15T12:00:00",
+          "1979-04-15T12:00:00",
+          "1979-07-15T12:00:00",
+          "1979-10-15T12:00:00",
+        ],
+      ],
+      [
+        "Europe/Istanbul",
+        [
+          "1984-01-15T12:00:00",
+          "1984-04-15T12:00:00",
+          "1984-07-15T12:00:00",
+          "1984-10-15T12:00:00",
+        ],
+      ],
+    ]) {
+      for (const iso of isos) {
+        Settings.resetCaches();
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(false);
+      }
+      Settings.resetCaches();
+      for (const iso of isos) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(false);
+      }
+      Settings.resetCaches();
+      for (const iso of [...isos].reverse()) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(false);
+      }
+    }
+  });
+
+  test("splits zero-offset transitions inside >=240d domes and rejects all-standard >=240d domes without regressing Casablanca or Dublin", () => {
+    // 1. Domes (240..350d) with DST -> Standard zero-offset shift
+    for (const [zone, flipTs, checks] of [
+      [
+        "America/Ciudad_Juarez",
+        Date.UTC(2022, 9, 30, 8, 0, 0),
+        [
+          ["2022-02-15T12:00:00", false],
+          ["2022-07-15T12:00:00", true],
+          ["2022-11-15T12:00:00", false],
+          ["2022-12-15T12:00:00", false],
+        ],
+      ],
+      [
+        "America/Metlakatla",
+        Date.UTC(2018, 10, 4, 10, 0, 0),
+        [
+          ["2018-02-15T12:00:00", false],
+          ["2018-07-15T12:00:00", true],
+          ["2018-11-15T12:00:00", false],
+          ["2018-12-15T12:00:00", false],
+          ["2019-01-15T12:00:00", false],
+          ["2019-02-15T12:00:00", false],
+        ],
+      ],
+    ]) {
+      for (const [iso, expected] of checks) {
+        Settings.resetCaches();
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(true);
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(false);
+
+      // Warm forward
+      Settings.resetCaches();
+      for (const [iso, expected] of checks) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(true);
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(false);
+
+      // Warm reverse
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(false);
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(true);
+      for (const [iso, expected] of [...checks].reverse()) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+    }
+
+    // 2. Dome (252d) with Standard -> Summer zero-offset shift: Asia/Qyzylorda 1992
+    const qyzFlip = Date.UTC(1992, 2, 28, 20, 0, 0);
+    const qyzChecks = [
+      ["1992-02-15T12:00:00", false],
+      ["1992-03-15T12:00:00", false],
+      ["1992-07-15T12:00:00", true],
+      ["1992-11-15T12:00:00", false],
+    ];
+    for (const [iso, expected] of qyzChecks) {
+      Settings.resetCaches();
+      expect(DateTime.fromISO(iso, { zone: "Asia/Qyzylorda" }).isInDST).toBe(expected);
+    }
+    Settings.resetCaches();
+    expect(DateTime.fromMillis(qyzFlip - 1, { zone: "Asia/Qyzylorda" }).isInDST).toBe(false);
+    Settings.resetCaches();
+    expect(DateTime.fromMillis(qyzFlip, { zone: "Asia/Qyzylorda" }).isInDST).toBe(true);
+    Settings.resetCaches();
+    for (const [iso, expected] of [...qyzChecks].reverse()) {
+      expect(DateTime.fromISO(iso, { zone: "Asia/Qyzylorda" }).isInDST).toBe(expected);
+    }
+
+    // 3. All-standard >=240d domes (temporary standard-zone switches, NOT DST):
+    // America/Managua 1992 (266.8d EST) and America/Merida 1982 (311d EST)
+    for (const [zone, isos] of [
+      ["America/Managua", ["1992-01-15T12:00:00", "1992-05-15T12:00:00", "1992-09-15T12:00:00"]],
+      ["America/Merida", ["1982-01-15T12:00:00", "1982-05-15T12:00:00", "1982-10-15T12:00:00"]],
+    ]) {
+      for (const iso of isos) {
+        Settings.resetCaches();
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(false);
+      }
+      Settings.resetCaches();
+      for (const iso of [...isos].reverse()) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(false);
+      }
+    }
+
+    // 4. Non-regression: Africa/Casablanca & Africa/El_Aaiun 2018-2019 (322d dome WEST -> GMT+01:00)
+    // and Europe/Dublin (negative DST "Irish Standard Time", <=231d) must stay true!
+    for (const zone of ["Africa/Casablanca", "Africa/El_Aaiun"]) {
+      for (const iso of [
+        "2018-07-15T12:00:00",
+        "2018-11-15T12:00:00",
+        "2019-01-15T12:00:00",
+        "2019-04-15T12:00:00",
+      ]) {
+        Settings.resetCaches();
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(true);
+      }
+    }
+    Settings.resetCaches();
+    expect(DateTime.fromISO("1947-07-15T12:00:00", { zone: "Europe/Dublin" }).isInDST).toBe(true);
+    expect(DateTime.fromISO("2024-07-15T12:00:00", { zone: "Europe/Dublin" }).isInDST).toBe(true);
+  });
+
+  test("splits zero-offset Standard->DST transitions on long fall-ending plateaus consistently across cold and warm cache", () => {
+    for (const [zone, flipTs, checks] of [
+      [
+        "America/Grand_Turk",
+        Date.UTC(2018, 2, 11, 7, 0, 0),
+        [
+          ["2017-07-15T12:00:00", false],
+          ["2018-01-15T12:00:00", false],
+          ["2018-07-15T12:00:00", true],
+          ["2018-12-15T12:00:00", false],
+        ],
+      ],
+      [
+        "America/Indiana/Vincennes",
+        Date.UTC(2006, 3, 2, 7, 0, 0),
+        [
+          ["2006-01-15T12:00:00", false],
+          ["2006-07-15T12:00:00", true],
+          ["2006-11-15T12:00:00", false],
+        ],
+      ],
+      [
+        "America/Resolute",
+        Date.UTC(2007, 2, 11, 8, 0, 0),
+        [
+          ["2006-12-15T12:00:00", false],
+          ["2007-07-15T12:00:00", true],
+          ["2007-11-15T12:00:00", false],
+        ],
+      ],
+      [
+        "Europe/Minsk",
+        Date.UTC(1991, 2, 30, 23, 0, 0),
+        [
+          ["1990-11-15T12:00:00", false],
+          ["1991-02-15T12:00:00", false],
+          ["1991-07-15T12:00:00", true],
+          ["1991-11-15T12:00:00", false],
+        ],
+      ],
+      [
+        "Europe/Volgograd",
+        Date.UTC(1992, 2, 28, 22, 0, 0),
+        [
+          ["1991-06-15T12:00:00", false],
+          ["1992-02-15T12:00:00", false],
+          ["1992-04-15T12:00:00", true], // prev within 400d
+          ["1992-07-15T12:00:00", true], // prev beyond 400d (!prev)
+          ["1992-11-15T12:00:00", false],
+        ],
+      ],
+      [
+        "Asia/Tashkent",
+        Date.UTC(1991, 2, 30, 20, 0, 0),
+        [
+          ["1990-10-15T12:00:00", false],
+          ["1991-02-15T12:00:00", false],
+          ["1991-07-15T12:00:00", true],
+          ["1991-11-15T12:00:00", false],
+        ],
+      ],
+    ]) {
+      // Cold queries
+      for (const [iso, expected] of checks) {
+        Settings.resetCaches();
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(false);
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(true);
+
+      // Warm forward order
+      Settings.resetCaches();
+      for (const [iso, expected] of checks) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(false);
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(true);
+
+      // Warm reverse order
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(true);
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(false);
+      for (const [iso, expected] of [...checks].reverse()) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+    }
+
+    // Exact autumn fall-back on America/Grand_Turk 2018-11-04T06:00:00Z
+    const grandTurkFall2018 = Date.UTC(2018, 10, 4, 6, 0, 0);
+    Settings.resetCaches();
+    expect(DateTime.fromMillis(grandTurkFall2018 - 1, { zone: "America/Grand_Turk" }).isInDST).toBe(
+      true
+    );
+    expect(DateTime.fromMillis(grandTurkFall2018, { zone: "America/Grand_Turk" }).isInDST).toBe(
+      false
+    );
+  });
+
+  test("handles custom abstract Zone subclasses without crashing on descending/dome/long-fall paths and skips offsetName on normal <240d domes", () => {
+    const baseT = Date.UTC(2024, 0, 1, 0, 0, 0);
+    class AbstractOffsetNameZone extends Zone {
+      constructor(offsetFn) {
+        super();
+        this._offsetFn = offsetFn;
+      }
+      get type() {
+        return "custom-abstract-fall";
+      }
+      get name() {
+        return "Custom/AbstractFall";
+      }
+      get isUniversal() {
+        return false;
+      }
+      get isValid() {
+        return true;
+      }
+      formatOffset() {
+        return "+00:00";
+      }
+      offset(ts) {
+        return this._offsetFn(ts);
+      }
+      equals(other) {
+        return other === this;
+      }
+    }
+
+    // 1. 300-day descending staircase with abstract offsetName() (throws ZoneIsAbstractError)
+    const abstractDesc = new AbstractOffsetNameZone((ts) => {
+      if (ts < baseT) return 120;
+      if (ts < baseT + 300 * DAY_MS) return 60;
+      if (ts < baseT + 460 * DAY_MS) return 0;
+      return 60;
+    });
+    expect(
+      () => DateTime.fromMillis(baseT + 50 * DAY_MS, { zone: abstractDesc }).isInDST
+    ).not.toThrow();
+    expect(DateTime.fromMillis(baseT + 50 * DAY_MS, { zone: abstractDesc }).isInDST).toBe(false);
+    expect(DateTime.fromMillis(baseT + 250 * DAY_MS, { zone: abstractDesc }).isInDST).toBe(true);
+
+    // 2. 280-day dome with abstract offsetName()
+    const abstractDome = new AbstractOffsetNameZone((ts) =>
+      ts >= baseT && ts < baseT + 280 * DAY_MS ? 60 : 0
+    );
+    expect(
+      () => DateTime.fromMillis(baseT + 140 * DAY_MS, { zone: abstractDome }).isInDST
+    ).not.toThrow();
+    expect(DateTime.fromMillis(baseT + 140 * DAY_MS, { zone: abstractDome }).isInDST).toBe(true);
+
+    // 3. 600-day long fall-ending plateau with abstract offsetName()
+    const abstractLongFall = new AbstractOffsetNameZone((ts) =>
+      ts < baseT + 600 * DAY_MS ? 60 : 0
+    );
+    expect(
+      () => DateTime.fromMillis(baseT + 550 * DAY_MS, { zone: abstractLongFall }).isInDST
+    ).not.toThrow();
+    expect(DateTime.fromMillis(baseT + 550 * DAY_MS, { zone: abstractLongFall }).isInDST).toBe(
+      false
+    );
+
+    // 4. Permanent upward shift (!next) with abstract offsetName()
+    const abstractPermRise = new AbstractOffsetNameZone((ts) => (ts < baseT ? 0 : 60));
+    expect(
+      () => DateTime.fromMillis(baseT + 100 * DAY_MS, { zone: abstractPermRise }).isInDST
+    ).not.toThrow();
+    expect(DateTime.fromMillis(baseT + 100 * DAY_MS, { zone: abstractPermRise }).isInDST).toBe(
+      false
+    );
+
+    // 5. Normal <240d dome must NEVER call offsetName() (zero-overhead fast path)
+    class CountingNormalDomeZone extends Zone {
+      constructor() {
+        super();
+        this.offsetNameCalls = 0;
+      }
+      get type() {
+        return "custom-counting-dome";
+      }
+      get name() {
+        return "Custom/CountingDome";
+      }
+      get isUniversal() {
+        return false;
+      }
+      get isValid() {
+        return true;
+      }
+      formatOffset() {
+        return "+00:00";
+      }
+      offsetName() {
+        this.offsetNameCalls += 1;
+        return "Standard Time";
+      }
+      offset(ts) {
+        return ts >= baseT && ts < baseT + 200 * DAY_MS ? 60 : 0;
+      }
+      equals(other) {
+        return other === this;
+      }
+    }
+    const countingZone = new CountingNormalDomeZone();
+    expect(DateTime.fromMillis(baseT + 100 * DAY_MS, { zone: countingZone }).isInDST).toBe(true);
+    expect(countingZone.offsetNameCalls).toBe(0);
+  });
+
+  test("splits zero-offset permanent DST abolition seasons on right-open plateaus consistently across cold and warm cache", () => {
+    // 6 modern 2020-2025 IANA zones that abolished DST permanently at the end of their final
+    // DST season with zero clock jump (entering if (!next)):
+    for (const [zone, flipTs, checks] of [
+      [
+        "America/Whitehorse",
+        Date.UTC(2020, 10, 1, 7, 0, 0),
+        [
+          ["2020-02-15T12:00:00", false],
+          ["2020-07-15T12:00:00", true],
+          ["2020-10-15T12:00:00", true], // >175d after 2020-03-08 spring-forward
+          ["2020-12-15T12:00:00", false],
+          ["2021-07-15T12:00:00", false], // >400d after spring-forward (reverse must not poison cache)
+        ],
+      ],
+      [
+        "America/Dawson",
+        Date.UTC(2020, 10, 1, 7, 0, 0),
+        [
+          ["2020-02-15T12:00:00", false],
+          ["2020-07-15T12:00:00", true],
+          ["2020-10-15T12:00:00", true],
+          ["2020-12-15T12:00:00", false],
+          ["2021-07-15T12:00:00", false],
+        ],
+      ],
+      [
+        "America/Chihuahua",
+        Date.UTC(2022, 9, 30, 8, 0, 0),
+        [
+          ["2022-02-15T12:00:00", false],
+          ["2022-07-15T12:00:00", true],
+          ["2022-10-15T12:00:00", true],
+          ["2022-12-15T12:00:00", false],
+          ["2023-07-15T12:00:00", false],
+        ],
+      ],
+      [
+        "Asia/Amman",
+        Date.UTC(2022, 9, 27, 22, 0, 0),
+        [
+          ["2022-01-15T12:00:00", false],
+          ["2022-07-15T12:00:00", true],
+          ["2022-10-15T12:00:00", true], // 233d after 2022-02-24 spring-forward
+          ["2022-12-15T12:00:00", false],
+          ["2023-07-15T12:00:00", false],
+        ],
+      ],
+      [
+        "Asia/Damascus",
+        Date.UTC(2022, 9, 27, 21, 0, 0),
+        [
+          ["2022-01-15T12:00:00", false],
+          ["2022-07-15T12:00:00", true],
+          ["2022-10-15T12:00:00", true],
+          ["2022-12-15T12:00:00", false],
+          ["2023-07-15T12:00:00", false],
+        ],
+      ],
+      [
+        "America/Coyhaique",
+        Date.UTC(2025, 2, 20, 3, 0, 0),
+        [
+          ["2024-07-15T12:00:00", false],
+          ["2024-12-15T12:00:00", true],
+          ["2025-03-10T12:00:00", true], // 183d after 2024-09-08 spring-forward
+          ["2025-04-15T12:00:00", false],
+          ["2025-12-15T12:00:00", false],
+        ],
+      ],
+    ]) {
+      if (!IANAZone.isValidZone(zone)) continue;
+
+      // Cold queries
+      for (const [iso, expected] of checks) {
+        Settings.resetCaches();
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(true);
+      Settings.resetCaches();
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(false);
+
+      // Warm forward order
+      Settings.resetCaches();
+      for (const [iso, expected] of checks) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(true);
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(false);
+
+      // Warm reverse order (post-400d queries first must never poison the DST season cache!)
+      Settings.resetCaches();
+      for (const [iso, expected] of [...checks].reverse()) {
+        expect(DateTime.fromISO(iso, { zone }).isInDST).toBe(expected);
+      }
+      expect(DateTime.fromMillis(flipTs, { zone }).isInDST).toBe(false);
+      expect(DateTime.fromMillis(flipTs - 1, { zone }).isInDST).toBe(true);
+    }
+
+    // Multi-summer zero-offset plateau (America/Resolute 2000-2001 & 2006-2007):
+    // Summer 1 (via !next) -> Winter (false) -> Summer 2 (via long fall-ending) must have 0 cache overlap!
+    for (const checks of [
+      [
+        ["2000-07-15T12:00:00", true],
+        ["2000-11-15T12:00:00", false],
+        ["2001-01-15T12:00:00", false],
+        ["2001-07-15T12:00:00", true],
+      ],
+      [
+        ["2006-07-15T12:00:00", true],
+        ["2006-11-25T12:00:00", false],
+        ["2007-01-15T12:00:00", false],
+        ["2007-07-15T12:00:00", true],
+      ],
+    ]) {
+      for (const [iso, expected] of checks) {
+        Settings.resetCaches();
+        expect(DateTime.fromISO(iso, { zone: "America/Resolute" }).isInDST).toBe(expected);
+      }
+      Settings.resetCaches();
+      for (const [iso, expected] of checks) {
+        expect(DateTime.fromISO(iso, { zone: "America/Resolute" }).isInDST).toBe(expected);
+      }
+      Settings.resetCaches();
+      for (const [iso, expected] of [...checks].reverse()) {
+        expect(DateTime.fromISO(iso, { zone: "America/Resolute" }).isInDST).toBe(expected);
+      }
+    }
   });
 });

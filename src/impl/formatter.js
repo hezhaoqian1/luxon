@@ -171,7 +171,9 @@ export default class Formatter {
         knownEnglish
           ? English.weekdayForDateTime(dt, length)
           : string(
-              standalone ? { weekday: length } : { weekday: length, month: "long", day: "numeric" },
+              standalone
+                ? { weekday: length }
+                : { weekday: length, year: "numeric", month: "long", day: "numeric" },
               "weekday"
             ),
       maybeMacro = (token) => {

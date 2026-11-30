@@ -295,18 +295,20 @@ function adjustTime(inst, dur) {
 
 const DAY_MS = 86400000;
 
+// Howard Hinnant's proleptic Gregorian days_from_civil:
+// maps (year, month, day) to exact integer day number since 1970-01-01 without Date.UTC.
+function daysFromCivil(year, month, day) {
+  const y = year - (month <= 2 ? 1 : 0);
+  const era = Math.floor(y / 400);
+  const yoe = y - era * 400;
+  const doy = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
 function localWeekStartDayNum(c, startOfWeek) {
-  const dayTS = objToLocalTS({
-    year: c.year,
-    month: c.month,
-    day: c.day,
-    hour: 0,
-    minute: 0,
-    second: 0,
-    millisecond: 0,
-  });
   // 1970-01-01 (day 0) was Thursday (ISO weekday 4).
-  const dayNum = Math.floor(dayTS / DAY_MS);
+  const dayNum = daysFromCivil(c.year, c.month, c.day);
   return dayNum - floorMod(dayNum + 4 - startOfWeek, 7);
 }
 
@@ -914,18 +916,7 @@ function startOfNoThrow(inst, unit, { useLocaleWeeks = false } = {}) {
 
 const diffHelpers = { plus: plusNoThrow, setZone: setZoneNoThrow };
 
-// Howard Hinnant's proleptic Gregorian days_from_civil:
-// maps (year, month, day) to exact integer day number since 1970-01-01 without Date.UTC.
-function daysFromCivil(year, month, day) {
-  const y = year - (month <= 2 ? 1 : 0);
-  const era = Math.floor(y / 400);
-  const yoe = y - era * 400;
-  const doy = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
-  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
-  return era * 146097 + doe - 719468;
-}
-
-function calendarUnitDiff(sc, ec, normalizedUnit) {
+function calendarUnitDiff(sc, ec, normalizedUnit, startOfWeek = 1) {
   switch (normalizedUnit) {
     case "years":
       return ec.year - sc.year;
@@ -936,10 +927,8 @@ function calendarUnitDiff(sc, ec, normalizedUnit) {
     case "months":
       return (ec.year - sc.year) * 12 + (ec.month - sc.month);
     case "weeks": {
-      const sDay = daysFromCivil(sc.year, sc.month, sc.day);
-      const eDay = daysFromCivil(ec.year, ec.month, ec.day);
-      const sWeekStart = sDay - floorMod(sDay + 3, 7);
-      const eWeekStart = eDay - floorMod(eDay + 3, 7);
+      const sWeekStart = localWeekStartDayNum(sc, startOfWeek);
+      const eWeekStart = localWeekStartDayNum(ec, startOfWeek);
       return (eWeekStart - sWeekStart) / 7;
     }
     case "days":
@@ -947,7 +936,7 @@ function calendarUnitDiff(sc, ec, normalizedUnit) {
   }
 }
 
-function alignedUnitTs(dt, aligned, normalizedUnit) {
+function alignedUnitTs(dt, aligned, normalizedUnit, startOfWeek = 1) {
   if (aligned.isValid) {
     return aligned.ts;
   }
@@ -963,11 +952,9 @@ function alignedUnitTs(dt, aligned, normalizedUnit) {
     case "months":
       localTS = daysFromCivil(c.year, c.month, 1) * DAY_MS;
       break;
-    case "weeks": {
-      const dayNum = daysFromCivil(c.year, c.month, c.day);
-      localTS = (dayNum - floorMod(dayNum + 3, 7)) * DAY_MS;
+    case "weeks":
+      localTS = localWeekStartDayNum(c, startOfWeek) * DAY_MS;
       break;
-    }
     case "days":
       localTS = daysFromCivil(c.year, c.month, c.day) * DAY_MS;
       break;
@@ -983,9 +970,16 @@ function alignedUnitTs(dt, aligned, normalizedUnit) {
   return localTS - Math.round(dt.o * MINUTE_MS);
 }
 
-function fallbackAlignedDiff(start, end, startAligned, endAligned, normalizedUnit) {
-  const startTs = alignedUnitTs(start, startAligned, normalizedUnit);
-  const endTs = alignedUnitTs(end, endAligned, normalizedUnit);
+function fallbackAlignedDiff(
+  start,
+  end,
+  startAligned,
+  endAligned,
+  normalizedUnit,
+  startOfWeek = 1
+) {
+  const startTs = alignedUnitTs(start, startAligned, normalizedUnit, startOfWeek);
+  const endTs = alignedUnitTs(end, endAligned, normalizedUnit, startOfWeek);
   switch (normalizedUnit) {
     case "milliseconds":
       return endTs - startTs;
@@ -1027,15 +1021,20 @@ function fallbackAlignedDiff(start, end, startAligned, endAligned, normalizedUni
 function diffRelative(start, end, opts) {
   const round = isUndefined(opts.round) ? true : opts.round,
     rounding = isUndefined(opts.rounding) ? "trunc" : opts.rounding,
+    effectiveLoc = end.loc.clone(opts),
+    useLocaleWeeks = Boolean(opts.useLocaleWeeks),
+    startOfWeek = opts.calendary && useLocaleWeeks ? effectiveLoc.getStartOfWeek() : 1,
     format = (c, unit) => {
       c = roundTo(c, round || opts.calendary ? 0 : 2, opts.calendary ? "round" : rounding);
-      const formatter = end.loc.clone(opts).relFormatter(opts);
+      const formatter = effectiveLoc.relFormatter(opts);
       return formatter.format(c, unit);
     },
     differ = (unit) => {
       if (opts.calendary) {
-        if (!end.hasSame(start, unit)) {
-          const normalizedUnit = Duration.normalizeUnit(unit);
+        const normalizedUnit = Duration.normalizeUnit(unit);
+        const endForWeek =
+          useLocaleWeeks && normalizedUnit === "weeks" ? clone(end, { loc: effectiveLoc }) : end;
+        if (!endForWeek.hasSame(start, normalizedUnit, { useLocaleWeeks })) {
           if (start.isValid && end.isValid && sameEffectiveZone(start, end)) {
             if (
               normalizedUnit === "years" ||
@@ -1044,7 +1043,7 @@ function diffRelative(start, end, opts) {
               normalizedUnit === "weeks" ||
               normalizedUnit === "days"
             ) {
-              return calendarUnitDiff(start.c, end.c, normalizedUnit);
+              return calendarUnitDiff(start.c, end.c, normalizedUnit, startOfWeek);
             }
             if (
               normalizedUnit === "hours" ||
@@ -1086,10 +1085,21 @@ function diffRelative(start, end, opts) {
               }
             }
           }
-          const startAligned = startOfNoThrow(start, normalizedUnit);
-          const endAligned = startOfNoThrow(end, normalizedUnit);
+          const startForWeek =
+            useLocaleWeeks && normalizedUnit === "weeks"
+              ? clone(start, { loc: effectiveLoc })
+              : start;
+          const startAligned = startOfNoThrow(startForWeek, normalizedUnit, { useLocaleWeeks });
+          const endAligned = startOfNoThrow(endForWeek, normalizedUnit, { useLocaleWeeks });
           if (start.isValid && end.isValid && (!startAligned.isValid || !endAligned.isValid)) {
-            return fallbackAlignedDiff(start, end, startAligned, endAligned, normalizedUnit);
+            return fallbackAlignedDiff(
+              start,
+              end,
+              startAligned,
+              endAligned,
+              normalizedUnit,
+              startOfWeek
+            );
           }
           return endAligned.diff(startAligned, normalizedUnit).get(normalizedUnit);
         } else return 0;
@@ -3328,6 +3338,7 @@ export default class DateTime {
    * @param {string} options.locale - override the locale of this DateTime
    * @param {string} options.unit - use a specific unit; if omitted, the method will pick the unit. Use one of "years", "quarters", "months", "weeks", or "days"
    * @param {string} options.numberingSystem - override the numberingSystem of this DateTime. The Intl system may choose not to honor this
+   * @param {boolean} [options.useLocaleWeeks=false] - If true, use weeks based on the locale when `unit` is `"weeks"`, i.e. use the locale-dependent start of the week
    * @example DateTime.now().plus({ days: 1 }).toRelativeCalendar() //=> "tomorrow"
    * @example DateTime.now().setLocale("es").plus({ days: 1 }).toRelativeCalendar() //=> "mañana"
    * @example DateTime.now().plus({ days: 1 }).toRelativeCalendar({ locale: "fr" }) //=> "demain"

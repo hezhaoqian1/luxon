@@ -1,11 +1,4 @@
-import {
-  hasLocaleWeekInfo,
-  hasOwnProperty,
-  hasRelative,
-  padStart,
-  roundTo,
-  validateWeekSettings,
-} from "./util.js";
+import { hasLocaleWeekInfo, hasRelative, padStart, roundTo, validateWeekSettings } from "./util.js";
 import * as English from "./english.js";
 import Settings from "../settings.js";
 import DateTime from "../datetime.js";
@@ -14,104 +7,13 @@ import IANAZone from "../zones/IANAZone.js";
 // todo - remap caching
 
 const MAX_INTL_CACHE_SIZE = 500;
-const STANDARD_OBJECT_PROTO_NAMES = new Set([
-  "constructor",
-  "__defineGetter__",
-  "__defineSetter__",
-  "hasOwnProperty",
-  "__lookupGetter__",
-  "__lookupSetter__",
-  "isPrototypeOf",
-  "propertyIsEnumerable",
-  "toString",
-  "valueOf",
-  "__proto__",
-  "toLocaleString",
-]);
-
-function hasNonStandardObjectProtoProps() {
-  const protoNames = Object.getOwnPropertyNames(Object.prototype);
-  for (let i = 0; i < protoNames.length; i++) {
-    if (!STANDARD_OBJECT_PROTO_NAMES.has(protoNames[i])) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function extractCacheableIntlOpts(locString, opts) {
-  if (typeof locString !== "string") {
-    return null;
-  }
-  if ("toJSON" in Object.prototype || "toJSON" in Array.prototype) {
-    return null;
-  }
-  if (opts === undefined) {
-    return hasNonStandardObjectProtoProps() ? null : Object.create(null);
-  }
-  if (opts === null || typeof opts !== "object") {
-    return null;
-  }
-  const proto = Object.getPrototypeOf(opts);
-  if (proto !== Object.prototype && proto !== null) {
-    return null;
-  }
-  if (proto === Object.prototype && hasNonStandardObjectProtoProps()) {
-    return null;
-  }
-  for (const k in opts) {
-    if (!hasOwnProperty(opts, k)) {
-      return null;
-    }
-  }
-  const names = Object.getOwnPropertyNames(opts);
-  const plainOpts = Object.create(null);
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i];
-    if (name === "__proto__") {
-      return null;
-    }
-    const desc = Object.getOwnPropertyDescriptor(opts, name);
-    if (!desc || !desc.enumerable || !hasOwnProperty(desc, "value")) {
-      return null;
-    }
-    const v = opts[name];
-    if (!Object.is(v, desc.value)) {
-      return null;
-    }
-    const t = typeof v;
-    if (
-      v !== null &&
-      t !== "undefined" &&
-      t !== "string" &&
-      t !== "boolean" &&
-      !(t === "number" && Number.isFinite(v))
-    ) {
-      return null;
-    }
-    plainOpts[name] = v;
-  }
-  return plainOpts;
-}
 
 const intlLFCache = new Map();
 function getCachedLF(locString, opts = {}) {
-  if (opts === null || (typeof opts !== "object" && typeof opts !== "function")) {
-    return new Intl.ListFormat(locString, opts);
-  }
-  const lfOpts = Object.create(null);
-  const { localeMatcher, type, style } = opts;
-  if (localeMatcher !== undefined) lfOpts.localeMatcher = localeMatcher;
-  if (type !== undefined) lfOpts.type = type;
-  if (style !== undefined) lfOpts.style = style;
-  const plainOpts = extractCacheableIntlOpts(locString, lfOpts);
-  if (plainOpts === null) {
-    return new Intl.ListFormat(locString, lfOpts);
-  }
-  const key = JSON.stringify([locString, plainOpts]);
+  const key = JSON.stringify([locString, opts]);
   let lf = intlLFCache.get(key);
   if (lf === undefined) {
-    lf = new Intl.ListFormat(locString, plainOpts);
+    lf = new Intl.ListFormat(locString, opts);
     if (intlLFCache.size >= MAX_INTL_CACHE_SIZE) {
       intlLFCache.clear();
     }
@@ -135,8 +37,8 @@ function getSystemTimeZoneKey() {
     typeof process !== "undefined" && process && process.env ? process.env.TZ : undefined;
   const janOffset = JAN_REF_DATE.getTimezoneOffset();
   const julOffset = JUL_REF_DATE.getTimezoneOffset();
-  const janTimeString = JAN_REF_DATE.toTimeString();
-  const julTimeString = JUL_REF_DATE.toTimeString();
+  const janTimeString = envTZ === undefined ? JAN_REF_DATE.toTimeString() : null;
+  const julTimeString = envTZ === undefined ? JUL_REF_DATE.toTimeString() : null;
   if (
     cachedSystemTZ === null ||
     envTZ !== cachedEnvTZ ||
@@ -146,16 +48,18 @@ function getSystemTimeZoneKey() {
     julTimeString !== cachedJulTimeString
   ) {
     const resolved = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const keyJanTimeString = janTimeString === null ? JAN_REF_DATE.toTimeString() : janTimeString;
+    const keyJulTimeString = julTimeString === null ? JUL_REF_DATE.toTimeString() : julTimeString;
     cachedSystemTZ =
       resolved && resolved !== "Etc/Unknown"
-        ? JSON.stringify([resolved, janOffset, julOffset, janTimeString, julTimeString])
+        ? JSON.stringify([resolved, janOffset, julOffset, keyJanTimeString, keyJulTimeString])
         : JSON.stringify([
             resolved || "",
             envTZ === undefined ? null : envTZ,
             janOffset,
             julOffset,
-            janTimeString,
-            julTimeString,
+            keyJanTimeString,
+            keyJulTimeString,
           ]);
     cachedEnvTZ = envTZ;
     cachedJanOffset = janOffset;
@@ -168,17 +72,13 @@ function getSystemTimeZoneKey() {
 
 const intlDTCache = new Map();
 function getCachedDTF(locString, opts = {}) {
-  const plainOpts = extractCacheableIntlOpts(locString, opts);
-  if (plainOpts === null) {
-    return new Intl.DateTimeFormat(locString, opts);
-  }
   const key =
-    plainOpts.timeZone !== undefined
-      ? JSON.stringify([locString, plainOpts])
-      : JSON.stringify([locString, plainOpts, getSystemTimeZoneKey()]);
+    opts && opts.timeZone
+      ? JSON.stringify([locString, opts])
+      : JSON.stringify([locString, opts, getSystemTimeZoneKey()]);
   let dtf = intlDTCache.get(key);
   if (dtf === undefined) {
-    dtf = new Intl.DateTimeFormat(locString, plainOpts);
+    dtf = new Intl.DateTimeFormat(locString, opts);
     if (intlDTCache.size >= MAX_INTL_CACHE_SIZE) {
       intlDTCache.clear();
     }
@@ -189,14 +89,10 @@ function getCachedDTF(locString, opts = {}) {
 
 const intlNumCache = new Map();
 function getCachedINF(locString, opts = {}) {
-  const plainOpts = extractCacheableIntlOpts(locString, opts);
-  if (plainOpts === null) {
-    return new Intl.NumberFormat(locString, opts);
-  }
-  const key = JSON.stringify([locString, plainOpts]);
+  const key = JSON.stringify([locString, opts]);
   let inf = intlNumCache.get(key);
   if (inf === undefined) {
-    inf = new Intl.NumberFormat(locString, plainOpts);
+    inf = new Intl.NumberFormat(locString, opts);
     if (intlNumCache.size >= MAX_INTL_CACHE_SIZE) {
       intlNumCache.clear();
     }
@@ -207,22 +103,14 @@ function getCachedINF(locString, opts = {}) {
 
 const intlRelCache = new Map();
 function getCachedRTF(locString, opts = {}) {
-  if (opts === null || (typeof opts !== "object" && typeof opts !== "function")) {
-    return new Intl.RelativeTimeFormat(locString, opts);
-  }
-  const rtfOpts = Object.create(null);
-  const { localeMatcher, numeric, style } = opts;
-  if (localeMatcher !== undefined) rtfOpts.localeMatcher = localeMatcher;
-  if (numeric !== undefined) rtfOpts.numeric = numeric;
-  if (style !== undefined) rtfOpts.style = style;
-  const plainOpts = extractCacheableIntlOpts(locString, rtfOpts);
-  if (plainOpts === null) {
-    return new Intl.RelativeTimeFormat(locString, rtfOpts);
-  }
-  const key = JSON.stringify([locString, plainOpts]);
+  const rtfOpts = {};
+  if (opts.localeMatcher !== undefined) rtfOpts.localeMatcher = opts.localeMatcher;
+  if (opts.numeric !== undefined) rtfOpts.numeric = opts.numeric;
+  if (opts.style !== undefined) rtfOpts.style = opts.style;
+  const key = JSON.stringify([locString, rtfOpts]);
   let inf = intlRelCache.get(key);
   if (inf === undefined) {
-    inf = new Intl.RelativeTimeFormat(locString, plainOpts);
+    inf = new Intl.RelativeTimeFormat(locString, rtfOpts);
     if (intlRelCache.size >= MAX_INTL_CACHE_SIZE) {
       intlRelCache.clear();
     }
@@ -606,15 +494,10 @@ class PolyDateFormatter {
  * @private
  */
 class PolyRelFormatter {
-  constructor(intl, isEnglish, opts = {}) {
-    const { localeMatcher, numeric, style } = opts;
-    const rtfOpts = Object.create(null);
-    if (localeMatcher !== undefined) rtfOpts.localeMatcher = localeMatcher;
-    if (numeric !== undefined) rtfOpts.numeric = numeric;
-    if (style !== undefined) rtfOpts.style = style;
-    this.opts = { style: "long", ...rtfOpts };
+  constructor(intl, isEnglish, opts) {
+    this.opts = { style: "long", ...opts };
     if (!isEnglish && hasRelative()) {
-      this.rtf = getCachedRTF(intl, rtfOpts);
+      this.rtf = getCachedRTF(intl, opts);
     }
   }
 

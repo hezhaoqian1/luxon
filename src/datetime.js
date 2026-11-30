@@ -120,11 +120,47 @@ function cloneOrInvalid(inst, alts) {
   return returnOrInvalid(clone(inst, alts));
 }
 
+function matchesIntegerMinuteOffset(realO, intO) {
+  return Math.trunc(realO) === intO || Math.abs(realO - intO) <= 0.5;
+}
+
+// When an integer-minute guess (e.g. a truncated/rounded ISO or format offset for a pre-1973
+// sub-minute LMT offset) misses the true offset by < 1 minute, localTS - o * 60000 can land
+// across a fold boundary and converge to the opposite fold occurrence. Probe 1 minute across
+// the boundary toward o to see if the intended sub-minute fold occurrence exists at localTS.
+function resolveSubMinuteFold(localTS, o, utcInitial, resolvedTs, resolvedO, tz) {
+  if (
+    !Number.isInteger(o) ||
+    tz.isUniversal ||
+    (isBuiltinTzdbZone(tz) && utcInitial >= SUBMINUTE_OFFSET_CUTOFF_TS)
+  ) {
+    return [resolvedTs, resolvedO, false];
+  }
+
+  const probeTs = resolvedO > o ? utcInitial + MINUTE_MS : utcInitial - MINUTE_MS;
+  const altO = tz.offset(probeTs);
+  if (Number.isNaN(altO) || altO === resolvedO || !matchesIntegerMinuteOffset(altO, o)) {
+    return [resolvedTs, resolvedO, false];
+  }
+
+  if (matchesIntegerMinuteOffset(resolvedO, o) && Math.abs(altO - o) >= Math.abs(resolvedO - o)) {
+    return [resolvedTs, resolvedO, false];
+  }
+
+  const altTs = localTS - altO * MINUTE_MS;
+  if (tz.offset(altTs) === altO) {
+    return [altTs, altO, false];
+  }
+
+  return [resolvedTs, resolvedO, false];
+}
+
 // find the right offset a given local time. The o input is our guess, which determines which
 // offset we'll pick in ambiguous cases (e.g. there are two 3 AMs b/c Fallback DST)
 function fixOffset(localTS, o, tz) {
   // Our UTC time is just a guess because our offset is just a guess
-  let utcGuess = localTS - o * 60 * 1000;
+  const utcInitial = localTS - o * 60 * 1000;
+  let utcGuess = utcInitial;
 
   // Test whether the zone matches the offset for this ts
   const o2 = tz.offset(utcGuess);
@@ -143,7 +179,7 @@ function fixOffset(localTS, o, tz) {
   // If that gives us the local time we want, we're done
   const o3 = tz.offset(utcGuess);
   if (o2 === o3) {
-    return [utcGuess, o2, false];
+    return resolveSubMinuteFold(localTS, o, utcInitial, utcGuess, o2, tz);
   }
   if (Number.isNaN(o3)) {
     return [NaN, NaN, false];
@@ -166,7 +202,7 @@ function fixOffset(localTS, o, tz) {
       return [NaN, NaN, false];
     }
     if (nextO === curO) {
-      return [utcGuess, curO, false];
+      return resolveSubMinuteFold(localTS, o, utcInitial, utcGuess, curO, tz);
     }
     if (nextO === prevO) {
       return [localTS - Math.min(prevO, curO) * 60 * 1000, Math.max(prevO, curO), true];

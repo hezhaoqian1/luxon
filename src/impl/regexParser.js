@@ -22,6 +22,8 @@ import IANAZone from "../zones/IANAZone.js";
 
 const ianaRegex =
   /[A-Za-z_][A-Za-z0-9_+-]{0,255}(?::?\/[A-Za-z0-9_+-]{1,256}(?:\/[A-Za-z0-9_+-]{1,256})?)?/;
+const isoOffsetZoneRegex = /[+-](?:[01]\d|2[0-3]):[0-5]\d/;
+const isoOffsetZoneExtractRegex = /^([+-](?:[01]\d|2[0-3])):([0-5]\d)$/;
 
 function combineRegexes(...regexes) {
   const full = regexes.reduce((f, r) => f + r.source, "");
@@ -76,9 +78,9 @@ function simpleParse(...keys) {
 // ISO and SQL parsing
 const offsetRegex = /(?:([Zz])|([+-]\d\d)(?::?(\d\d))?)/;
 const isoDateOnlyOffsetRegex = /(?:([Zz])|([+-]\d\d):?(\d\d))/;
-const isoExtendedZone = `(?:${offsetRegex.source}?(?:\\[(${ianaRegex.source})\\])?)?`;
+const isoExtendedZone = `(?:${offsetRegex.source}?(?:\\[(${ianaRegex.source}|${isoOffsetZoneRegex.source})\\])?)?`;
 const isoRequiredExtendedZone = RegExp(
-  `(?=.)${isoDateOnlyOffsetRegex.source}?(?:\\[(${ianaRegex.source})\\])?`
+  `(?=.)${isoDateOnlyOffsetRegex.source}?(?:\\[(${ianaRegex.source}|${isoOffsetZoneRegex.source})\\])?`
 );
 const isoTimeBaseRegex = /(\d\d)(?::?(\d\d)(?::?(\d\d)(?:[.,](\d{1,30}))?)?)?/;
 const isoTimeRegex = RegExp(`${isoTimeBaseRegex.source}${isoExtendedZone}`);
@@ -133,7 +135,14 @@ function extractISOOffset(match, cursor) {
 }
 
 function extractIANAZone(match, cursor) {
-  const zone = match[cursor] ? IANAZone.create(match[cursor]) : null;
+  const zoneStr = match[cursor];
+  if (!zoneStr) {
+    return [{}, null, cursor + 1];
+  }
+  const offsetMatch = isoOffsetZoneExtractRegex.exec(zoneStr);
+  const zone = offsetMatch
+    ? FixedOffsetZone.instance(signedOffset(offsetMatch[1], offsetMatch[2]) || 0)
+    : IANAZone.create(zoneStr);
   return [{}, zone, cursor + 1];
 }
 

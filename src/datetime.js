@@ -631,7 +631,11 @@ function toISOTime(
   }
 
   if (extendedZone) {
-    c += "[" + o.zone.ianaName + "]";
+    const zoneName =
+      o.zone.type === "fixed" && (o.o % 60 !== 0 || o.o < -720 || o.o > 840)
+        ? o.zone.formatOffset(o.ts, "short")
+        : o.zone.ianaName;
+    c += "[" + zoneName + "]";
   }
   return c;
 }

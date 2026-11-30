@@ -278,7 +278,7 @@ const isoYmdWithTimeExtensionRegex = combineRegexes(isoYmdRegex, isoTimeExtensio
 const isoYmdWithZoneRegex = combineRegexes(isoDateOnlyYmdRegex, isoRequiredExtendedZone);
 const isoWeekWithTimeExtensionRegex = combineRegexes(isoWeekRegex, isoTimeExtensionRegex);
 const isoOrdinalWithTimeExtensionRegex = combineRegexes(isoOrdinalRegex, isoTimeExtensionRegex);
-const isoTimeCombinedRegex = combineRegexes(isoTimeRegex);
+const isoTimeCombinedRegex = combineRegexes(/[Tt]?/, isoTimeRegex);
 
 const extractISOYmdTimeAndOffset = combineExtractors(
   extractISOYmd,

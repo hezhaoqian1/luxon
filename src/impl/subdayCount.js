@@ -88,15 +88,6 @@ function canonicalizeZoneName(name) {
   return canonical;
 }
 
-export function getBuiltinCanonicalZoneName(zone) {
-  const kind = getBuiltinTzdbZoneKind(zone);
-  if (kind === null) {
-    return null;
-  }
-  const rawName = kind === "iana" ? zone.zoneName : zone.name;
-  return canonicalizeZoneName(rawName);
-}
-
 export function resetSubdayCache() {
   periodicSubdayCache.clear();
   canonicalZoneCache.clear();
@@ -112,6 +103,71 @@ export function safeZoneOffset(zone, ts) {
     }
   }
   return o;
+}
+
+function offsetsMatchForEffectiveZone(zoneKind, zoneO, otherKind, otherO, ts) {
+  if (zoneO === otherO) {
+    return true;
+  }
+  // Pre-1973 historical LMT offsets can have sub-minute IANA values while
+  // SystemZone (Date.prototype.getTimezoneOffset) truncates to integer minutes.
+  if (
+    zoneKind !== otherKind &&
+    ts < SUBMINUTE_OFFSET_CUTOFF_TS &&
+    Number.isFinite(zoneO) &&
+    Number.isFinite(otherO)
+  ) {
+    const sysO = zoneKind === "system" ? zoneO : otherO;
+    const ianaO = zoneKind === "iana" ? zoneO : otherO;
+    return Number.isInteger(sysO) && Math.abs(sysO - ianaO) < 1;
+  }
+  return false;
+}
+
+export function sameEffectiveZone(start, end) {
+  if (start.zone.equals(end.zone)) {
+    return true;
+  }
+  const startKind = getBuiltinTzdbZoneKind(start.zone);
+  if (startKind === null) {
+    return false;
+  }
+  const endKind = getBuiltinTzdbZoneKind(end.zone);
+  if (endKind === null) {
+    return false;
+  }
+  const startCanonical = canonicalizeZoneName(
+    startKind === "iana" ? start.zone.zoneName : start.zone.name
+  );
+  if (startCanonical === null) {
+    return false;
+  }
+  const endCanonical = canonicalizeZoneName(endKind === "iana" ? end.zone.zoneName : end.zone.name);
+  if (endCanonical === null || startCanonical !== endCanonical) {
+    return false;
+  }
+  if (
+    safeZoneOffset(start.zone, start.ts) !== start.o ||
+    safeZoneOffset(end.zone, end.ts) !== end.o
+  ) {
+    return false;
+  }
+  return (
+    offsetsMatchForEffectiveZone(
+      startKind,
+      safeZoneOffset(start.zone, end.ts),
+      endKind,
+      end.o,
+      end.ts
+    ) &&
+    offsetsMatchForEffectiveZone(
+      endKind,
+      safeZoneOffset(end.zone, start.ts),
+      startKind,
+      start.o,
+      start.ts
+    )
+  );
 }
 
 // Find the exact transition millisecond hi in (lo, hi] where offset(hi) !== loO.

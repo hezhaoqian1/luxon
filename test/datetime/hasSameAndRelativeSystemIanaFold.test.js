@@ -154,6 +154,7 @@ describe("DateTime#hasSame and DateTime#toRelativeCalendar across equivalent Sys
             expect(dtA.hasSame(dtB, "hour")).toBe(true);
             expect(dtB.hasSame(dtA, "hour")).toBe(true);
             expect(dtB.toRelativeCalendar({ base: dtA, unit: "hours" })).toBe("in 0 hours");
+            expect(Interval.fromDateTimes(dtA, dtB).hasSame("hour")).toBe(true);
           }
         });
       });
@@ -370,6 +371,78 @@ describe("DateTime#hasSame and DateTime#toRelativeCalendar across equivalent Sys
             const baseLocal = DateTime.fromISO("2024-04-07T01:45:00+10:30", { zone: "local", locale: "en-US" });
             const laterIana = DateTime.fromISO("2024-04-07T02:15:00+10:30", { zone: "Australia/Lord_Howe", locale: "en-US" });
             assert.strictEqual(baseLocal.toRelativeCalendar({ base: laterIana, unit: "hours" }), "1 hour ago");
+          `
+          )
+        ).not.toThrow();
+
+        // Historical pre-1973 sub-minute LMT fold between SystemZone and IANAZone
+        // (America/New_York 1883-11-18 -04:56:02 -> -05:00:00 and Europe/Paris 1911-03-11 +00:09:21 -> +00:00:00)
+        expect(() =>
+          runSouthernHemisphereSystemIanaCheck(
+            "America/New_York",
+            nowTs,
+            `
+            const sysPre = DateTime.fromMillis(Date.UTC(1883, 10, 18, 16, 58, 0), { zone: "local", locale: "en-US" });
+            const ianaPost = DateTime.fromMillis(Date.UTC(1883, 10, 18, 17, 2, 0), { zone: "America/New_York", locale: "en-US" });
+            const ianaSame = DateTime.fromMillis(Date.UTC(1883, 10, 18, 16, 58, 0), { zone: "America/New_York", locale: "en-US" });
+            const sysEarlier = DateTime.fromMillis(Date.UTC(1883, 10, 18, 16, 56, 0), { zone: "local", locale: "en-US" });
+
+            for (const unit of ["hour", "minute", "second", "millisecond"]) {
+              assert.strictEqual(sysPre.hasSame(ianaPost, unit), false);
+              assert.strictEqual(ianaPost.hasSame(sysPre, unit), false);
+            }
+            assert.strictEqual(sysPre.hasSame(ianaPost, "day"), true);
+            assert.strictEqual(ianaPost.toRelativeCalendar({ base: sysPre, unit: "minutes" }), "in 4 minutes");
+            assert.strictEqual(sysPre.toRelativeCalendar({ base: ianaPost, unit: "minutes" }), "4 minutes ago");
+            assert.strictEqual(ianaPost.toRelativeCalendar({ base: sysPre, unit: "hours" }), "in 1 hour");
+            assert.strictEqual(sysPre.toRelativeCalendar({ base: ianaPost, unit: "hours" }), "1 hour ago");
+            assert.strictEqual(Interval.fromDateTimes(sysPre, ianaPost).hasSame("hour"), false);
+            assert.strictEqual(Interval.fromDateTimes(sysPre, ianaPost).hasSame("minute"), false);
+            assert.strictEqual(Interval.fromDateTimes(sysPre, ianaPost).hasSame("day"), true);
+
+            // Same-regime LMT (no transition between instants) must stay true for hour despite sub-minute truncation
+            assert.strictEqual(sysPre.hasSame(ianaSame, "hour"), true);
+            assert.strictEqual(ianaSame.hasSame(sysPre, "hour"), true);
+            assert.strictEqual(sysEarlier.hasSame(ianaSame, "hour"), true);
+            assert.strictEqual(ianaSame.hasSame(sysEarlier, "hour"), true);
+
+            // Stale dt.o must not match via sameEffectiveZone
+            const staleSys = Object.assign(Object.create(Object.getPrototypeOf(sysPre)), sysPre, { o: -297 });
+            assert.strictEqual(staleSys.hasSame(ianaPost, "minute"), true);
+          `
+          )
+        ).not.toThrow();
+
+        expect(() =>
+          runSouthernHemisphereSystemIanaCheck(
+            "Europe/Paris",
+            nowTs,
+            `
+            const sysPre = DateTime.fromMillis(Date.UTC(1911, 2, 10, 23, 46, 0), { zone: "local", locale: "en-US" });
+            const ianaPost = DateTime.fromMillis(Date.UTC(1911, 2, 10, 23, 55, 0), { zone: "Europe/Paris", locale: "en-US" });
+            const ianaSame = DateTime.fromMillis(Date.UTC(1911, 2, 10, 23, 46, 0), { zone: "Europe/Paris", locale: "en-US" });
+            const sysEarlier = DateTime.fromMillis(Date.UTC(1911, 2, 10, 23, 44, 0), { zone: "local", locale: "en-US" });
+
+            for (const unit of ["hour", "minute", "second", "millisecond"]) {
+              assert.strictEqual(sysPre.hasSame(ianaPost, unit), false);
+              assert.strictEqual(ianaPost.hasSame(sysPre, unit), false);
+            }
+            assert.strictEqual(sysPre.hasSame(ianaPost, "day"), true);
+            assert.strictEqual(ianaPost.toRelativeCalendar({ base: sysPre, unit: "minutes" }), "in 10 minutes");
+            assert.strictEqual(sysPre.toRelativeCalendar({ base: ianaPost, unit: "minutes" }), "10 minutes ago");
+            assert.strictEqual(ianaPost.toRelativeCalendar({ base: sysPre, unit: "hours" }), "in 1 hour");
+            assert.strictEqual(sysPre.toRelativeCalendar({ base: ianaPost, unit: "hours" }), "1 hour ago");
+            assert.strictEqual(Interval.fromDateTimes(sysPre, ianaPost).hasSame("hour"), false);
+            assert.strictEqual(Interval.fromDateTimes(sysPre, ianaPost).hasSame("minute"), false);
+            assert.strictEqual(Interval.fromDateTimes(sysPre, ianaPost).hasSame("day"), true);
+
+            // Same-regime positive LMT (+00:09 vs +00:09:21) must stay true across hour/minute despite sub-minute truncation
+            assert.strictEqual(sysPre.hasSame(ianaSame, "hour"), true);
+            assert.strictEqual(ianaSame.hasSame(sysPre, "hour"), true);
+            assert.strictEqual(sysPre.hasSame(ianaSame, "minute"), true);
+            assert.strictEqual(ianaSame.hasSame(sysPre, "minute"), true);
+            assert.strictEqual(sysEarlier.hasSame(ianaSame, "hour"), true);
+            assert.strictEqual(ianaSame.hasSame(sysEarlier, "hour"), true);
           `
           )
         ).not.toThrow();

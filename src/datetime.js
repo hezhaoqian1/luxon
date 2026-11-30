@@ -60,7 +60,7 @@ import {
   safeZoneOffset,
   isBuiltinTzdbZone,
   isBuiltinIanaZone,
-  getBuiltinCanonicalZoneName,
+  sameEffectiveZone,
 } from "./impl/subdayCount.js";
 
 const INVALID = "Invalid DateTime";
@@ -986,23 +986,6 @@ function fallbackAlignedDiff(start, end, startAligned, endAligned, normalizedUni
       return whole + offsetDeltaMs / (unitDays * DAY_MS);
     }
   }
-}
-
-function sameEffectiveZone(start, end) {
-  if (start.zone.equals(end.zone)) {
-    return true;
-  }
-  const startCanonical = getBuiltinCanonicalZoneName(start.zone);
-  if (startCanonical === null) {
-    return false;
-  }
-  const endCanonical = getBuiltinCanonicalZoneName(end.zone);
-  if (endCanonical === null || startCanonical !== endCanonical) {
-    return false;
-  }
-  return (
-    safeZoneOffset(start.zone, end.ts) === end.o && safeZoneOffset(end.zone, start.ts) === start.o
-  );
 }
 
 function diffRelative(start, end, opts) {
@@ -3117,7 +3100,13 @@ export default class DateTime {
         // and IANA/CLDR zone aliases), two instants sharing wall-clock fields but differing
         // in offset belong to distinct sub-day slots (e.g. 01:30-04 vs 01:30-05).
         if (this.o !== otherDateTime.o && sameEffectiveZone(this, otherDateTime)) {
-          return false;
+          if (this.zone.equals(otherDateTime.zone)) {
+            return false;
+          }
+          const refZone = isBuiltinIanaZone(this.zone) ? this.zone : otherDateTime.zone;
+          if (safeZoneOffset(refZone, this.ts) !== safeZoneOffset(refZone, otherDateTime.ts)) {
+            return false;
+          }
         }
         return true;
       }

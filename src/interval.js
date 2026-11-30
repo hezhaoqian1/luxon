@@ -15,6 +15,7 @@ import {
   findTransition,
   countSubDayUnitsInZone,
   isBuiltinTzdbZone,
+  sameEffectiveZone,
   resetSubdayCache,
 } from "./impl/subdayCount.js";
 
@@ -530,7 +531,7 @@ export default class Interval {
     if (this.isEmpty()) {
       return this.s.hasSame(this.e, normalizedUnit);
     }
-    if (this.s.zone.equals(this.e.zone)) {
+    if (sameEffectiveZone(this.s, this.e)) {
       if (
         (normalizedUnit === "hours" && this.e.ts - this.s.ts > 2 * HOUR_MS) ||
         (normalizedUnit === "minutes" && this.e.ts - this.s.ts > 2 * MINUTE_MS) ||

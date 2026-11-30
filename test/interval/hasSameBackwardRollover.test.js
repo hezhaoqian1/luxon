@@ -1,5 +1,8 @@
 /* global test expect describe */
 
+import { execFileSync } from "child_process";
+import path from "path";
+import { pathToFileURL } from "url";
 import { DateTime, Interval, Settings, Zone } from "../../src/luxon";
 import { InvalidUnitError } from "../../src/errors";
 
@@ -194,6 +197,82 @@ describe("Interval#hasSame same-zone backward rollover, dateline jump, unit matr
           expect(anchShort.count("days")).toBe(2);
           expect(anchShort.hasSame("day")).toBe(false);
           expect(anchShort.hasSame("month")).toBe(true);
+
+          // 4. Canonical zone aliases across backward rollovers & dateline jumps
+          // 4a. US/Alaska vs America/Anchorage (1867-10-18..19 dateline jump)
+          for (const [zStart, zEnd] of [
+            ["US/Alaska", "America/Anchorage"],
+            ["America/Anchorage", "US/Alaska"],
+          ]) {
+            const ivAliasAnch = Interval.fromDateTimes(
+              DateTime.fromMillis(Date.UTC(1867, 9, 18, 9, 0, 0), { zone: zStart }),
+              DateTime.fromMillis(Date.UTC(1867, 9, 19, 9, 30, 0), { zone: zEnd })
+            );
+            expect(ivAliasAnch.start.toISODate()).toBe("1867-10-18");
+            expect(ivAliasAnch.lastDateTime.toISODate()).toBe("1867-10-18");
+            expect(ivAliasAnch.count("days")).toBe(2);
+            expect(ivAliasAnch.hasSame("day")).toBe(false);
+            expect(ivAliasAnch.hasSame("month")).toBe(true);
+          }
+
+          // 4b. America/St_Johns vs Canada/Newfoundland (1987-10-24 midnight backward rollover)
+          for (const [zStart, zEnd] of [
+            ["America/St_Johns", "Canada/Newfoundland"],
+            ["Canada/Newfoundland", "America/St_Johns"],
+          ]) {
+            const ivAliasSj = Interval.fromDateTimes(
+              DateTime.fromISO("1987-10-24T23:30:00-02:30", { zone: zStart }),
+              DateTime.fromISO("1987-10-24T23:45:00-03:30", { zone: zEnd })
+            );
+            expect(ivAliasSj.start.toISODate()).toBe("1987-10-24");
+            expect(ivAliasSj.lastDateTime.toISODate()).toBe("1987-10-24");
+            expect(ivAliasSj.count("days")).toBe(2);
+            expect(ivAliasSj.hasSame("day")).toBe(false);
+            expect(ivAliasSj.hasSame("month")).toBe(true);
+          }
+
+          // 4c. US/Eastern vs America/New_York DST fall-back fold
+          const ivAliasFold = Interval.fromDateTimes(
+            DateTime.fromISO("2024-11-03T01:30:00-04:00", { zone: "US/Eastern" }),
+            DateTime.fromISO("2024-11-03T01:30:00-05:00", { zone: "America/New_York" })
+          );
+          expect(ivAliasFold.count("hours")).toBe(2);
+          expect(ivAliasFold.hasSame("hour")).toBe(false);
+          expect(ivAliasFold.hasSame("day")).toBe(true);
+
+          // 4d. SystemZone vs IANAZone on historical sub-minute LMT dateline jump (America/Juneau 1867)
+          const luxonUrl = pathToFileURL(path.resolve(__dirname, "../../src/luxon.js")).href;
+          execFileSync(
+            process.execPath,
+            [
+              "--input-type=module",
+              "-e",
+              `
+              import assert from "assert";
+              const { DateTime, Interval, Settings } = await import(${JSON.stringify(luxonUrl)});
+              Settings.now = () => ${nowTs};
+              Settings.resetCaches();
+              for (const [zStart, zEnd] of [
+                ["local", "America/Juneau"],
+                ["America/Juneau", "local"],
+              ]) {
+                const s = DateTime.fromMillis(Date.UTC(1867, 9, 18, 8, 50, 0), { zone: zStart });
+                const e = DateTime.fromMillis(Date.UTC(1867, 9, 19, 8, 50, 0), { zone: zEnd });
+                const iv = Interval.fromDateTimes(s, e);
+                assert.strictEqual(iv.start.toISODate(), "1867-10-18");
+                assert.strictEqual(iv.lastDateTime.toISODate(), "1867-10-18");
+                assert.strictEqual(iv.count("days"), 2);
+                assert.strictEqual(iv.hasSame("day"), false);
+                assert.strictEqual(iv.hasSame("month"), true);
+              }
+            `,
+            ],
+            {
+              env: { ...process.env, TZ: "America/Juneau" },
+              stdio: "pipe",
+              encoding: "utf8",
+            }
+          );
         });
       });
 

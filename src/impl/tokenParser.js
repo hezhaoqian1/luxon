@@ -40,19 +40,45 @@ function oneOf(strings, startIndex) {
 function offset(regex, groups) {
   return {
     regex,
-    deser: ([, h, m]) => {
-      const hDigits = h ? normalizeDigits(h.slice(1)) : h;
-      if (h && hDigits === null) {
+    deser: ([, h, m, h2, m2]) => {
+      const hour = h || h2;
+      const min = m || m2;
+      const hRaw = hour ? hour.slice(1) : "";
+      const mRaw = min || "";
+      const digits = hour || min ? normalizeDigits(hRaw + mRaw) : null;
+      if ((hour || min) && digits === null) {
         return NaN;
       }
-      const mDigits = m ? normalizeDigits(m) : m;
-      if (m && mDigits === null) {
-        return NaN;
-      }
-      return signedOffset(h ? h[0] + hDigits : h, mDigits) || 0;
+      const hDigits = hour ? digits.slice(0, hRaw.length) : hour;
+      const mDigits = min ? digits.slice(hRaw.length) : min;
+      return signedOffset(hour ? hour[0] + hDigits : hour, mDigits) || 0;
     },
     groups,
   };
+}
+
+function offsetUnit(loc, oneOrTwo, two, colon) {
+  const minPart = (twoSrc) => (colon ? `(?::(${twoSrc}))?` : `(${twoSrc})?`);
+  const ascii = `([+-]\\d{1,2})${minPart("\\d{2}")}`;
+  if (oneOrTwo.source === "\\d{1,2}") {
+    return offset(new RegExp(ascii), 2);
+  }
+  let nativeOneOrTwo = oneOrTwo;
+  let nativeTwo = two;
+  if (
+    loc &&
+    loc.explicitNumberingSystem === false &&
+    typeof loc.resolvedNumberingSystem === "function"
+  ) {
+    const resolvedLoc = { numberingSystem: loc.resolvedNumberingSystem() };
+    nativeOneOrTwo = digitRegex(resolvedLoc, "{1,2}");
+    nativeTwo = digitRegex(resolvedLoc, "{2}");
+  }
+  if (nativeOneOrTwo.source === "\\d{1,2}") {
+    return offset(new RegExp(ascii), 2);
+  }
+  const native = `([+-]${nativeOneOrTwo.source})${minPart(nativeTwo.source)}`;
+  return offset(new RegExp(`(?:${ascii}|${native})`), 4);
 }
 
 function digitString(regex) {
@@ -198,9 +224,9 @@ function unitForToken(token, loc) {
         // offset/zone
         case "Z":
         case "ZZ":
-          return offset(new RegExp(`([+-]${oneOrTwo.source})(?::(${two.source}))?`), 2);
+          return offsetUnit(loc, oneOrTwo, two, true);
         case "ZZZ":
-          return offset(new RegExp(`([+-]${oneOrTwo.source})(${two.source})?`), 2);
+          return offsetUnit(loc, oneOrTwo, two, false);
         // we don't support ZZZZ (PST) or ZZZZZ (Pacific Standard Time) in parsing
         // because we don't have any way to figure out what they are
         case "z":

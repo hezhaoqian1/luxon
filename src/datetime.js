@@ -32,6 +32,7 @@ import {
   TokenParser,
 } from "./impl/tokenParser.js";
 import {
+  dayOfWeek,
   gregorianToWeek,
   weekToGregorian,
   gregorianToOrdinal,
@@ -2056,15 +2057,17 @@ export default class DateTime {
     }
 
     // gregorian/ordinal data + weekday serves only to validate
-    if (
-      !isUndefined(normalized.weekday) &&
-      (containsGregor || containsOrdinal) &&
-      normalized.weekday !== (useLocaleWeeks ? inst.localWeekday : inst.weekday)
-    ) {
-      return DateTime.invalid(
-        "mismatched weekday",
-        `you can't specify both a weekday of ${normalized.weekday} and a date of ${inst.toISO()}`
-      );
+    if (!isUndefined(normalized.weekday) && (containsGregor || containsOrdinal)) {
+      const isoWeekday = dayOfWeek(gregorian.year, gregorian.month, gregorian.day);
+      const expectedWeekday = useLocaleWeeks
+        ? isoWeekdayToLocal(isoWeekday, startOfWeek)
+        : isoWeekday;
+      if (normalized.weekday !== expectedWeekday) {
+        return DateTime.invalid(
+          "mismatched weekday",
+          `you can't specify both a weekday of ${normalized.weekday} and a date of ${inst.toISO()}`
+        );
+      }
     }
 
     return inst;

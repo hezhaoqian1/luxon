@@ -245,6 +245,37 @@ describe("DateTime#toRelative and DateTime#toRelativeCalendar boundary, padding,
               expect(minUtcFr.toRelative({ base: maxUtcFr, padding: 10 })).toBe(
                 formatFr(-547581, "years", "always")
               );
+
+              // Large finite padding exceeding single-sided +-MAX_DATE splits monotonically across endpoints
+              // and overflows cleanly beyond 2 * MAX_DATE without reverting to "in 0 seconds"
+              const d = DateTime.utc(2024, 6, 15, 12, { locale: "en-US" });
+              expect(d.toRelative({ base: d, padding: 8e15 })).toBe("in 253509 years");
+              expect(d.toRelative({ base: d, padding: 9e15 })).toBe("in 285198 years");
+              expect(d.toRelative({ base: d, padding: 1e16 })).toBe("in 316887 years");
+              expect(d.toRelative({ base: d, padding: 1e20 })).toBe("in 3168873850 years");
+              expect(d.toRelative({ base: d, padding: 1e20, unit: "seconds" })).toBe(
+                "in 100000000000000000 seconds"
+              );
+              expect(d.toRelative({ base: d, padding: -1e16 })).toBe("316887 years ago");
+              expect(d.toRelative({ base: d, padding: -1e20 })).toBe("3168873850 years ago");
+              expect(d.toRelative({ base: d, padding: Number.MAX_VALUE, round: false })).toMatch(
+                /^in /
+              );
+
+              // Non-UTC / Southern Hemisphere IANA zones near +-MAX_DATE with overflowing finite padding
+              for (const tz of ["Australia/Sydney", "Australia/Lord_Howe", "Pacific/Chatham"]) {
+                const dtTz = DateTime.fromISO("2024-06-15T12:00:00", { zone: tz, locale: "en-US" });
+                expect(dtTz.toRelative({ base: dtTz, padding: 1e16 })).toBe("in 316887 years");
+                expect(dtTz.toRelative({ base: dtTz, padding: 1e20 })).toBe("in 3168873850 years");
+              }
+
+              // Non-finite or non-numeric padding degrades safely to 0 without throwing
+              const fut5 = d.plus({ seconds: 5 });
+              const past5 = d.minus({ seconds: 5 });
+              for (const badPadding of [Infinity, -Infinity, NaN, "foo", true, {}]) {
+                expect(fut5.toRelative({ base: d, padding: badPadding })).toBe("in 5 seconds");
+                expect(past5.toRelative({ base: d, padding: badPadding })).toBe("5 seconds ago");
+              }
             });
           }
         });

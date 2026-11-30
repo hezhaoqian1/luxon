@@ -661,9 +661,20 @@ export default class Locale {
   }
 
   clone(alts) {
-    if (!alts || Object.getOwnPropertyNames(alts).length === 0) {
+    if (
+      !alts ||
+      (alts.locale == null &&
+        alts.numberingSystem == null &&
+        alts.outputCalendar == null &&
+        alts.weekSettings == null &&
+        alts.defaultToEN === undefined)
+    ) {
       return this;
     } else {
+      const specifiedLocale = alts.locale || this.specifiedLocale || null;
+      const localeR =
+        specifiedLocale ||
+        (alts.defaultToEN ? "en-US" : alts.defaultToEN === false ? systemLocale() : this.locale);
       const localeChanging = Boolean(alts.locale || (alts.defaultToEN && !this.specifiedLocale));
       const keepNs = !localeChanging || this.explicitNumberingSystem;
       const numberingSystem = alts.numberingSystem || (keepNs ? this.numberingSystem : null);
@@ -679,12 +690,13 @@ export default class Locale {
         : keepCal && this.outputCalendar
         ? this.explicitOutputCalendar
         : undefined;
-      return Locale.create(
-        alts.locale || this.specifiedLocale,
+      const weekSettings = validateWeekSettings(alts.weekSettings) || this.weekSettings;
+      return new Locale(
+        localeR,
         numberingSystem,
         outputCalendar,
-        validateWeekSettings(alts.weekSettings) || this.weekSettings,
-        alts.defaultToEN || false,
+        weekSettings,
+        specifiedLocale,
         explicitNs,
         explicitCal
       );

@@ -1021,7 +1021,13 @@ function fallbackAlignedDiff(
 function diffRelative(start, end, opts) {
   const round = isUndefined(opts.round) ? true : opts.round,
     rounding = isUndefined(opts.rounding) ? "trunc" : opts.rounding,
-    effectiveLoc = end.loc.clone(opts),
+    effectiveLoc =
+      opts.locale != null ||
+      opts.numberingSystem != null ||
+      opts.outputCalendar != null ||
+      opts.weekSettings != null
+        ? end.loc.clone(opts)
+        : end.loc,
     useLocaleWeeks = Boolean(opts.useLocaleWeeks),
     startOfWeek = opts.calendary && useLocaleWeeks ? effectiveLoc.getStartOfWeek() : 1,
     format = (c, unit) => {
@@ -1033,7 +1039,9 @@ function diffRelative(start, end, opts) {
       if (opts.calendary) {
         const normalizedUnit = Duration.normalizeUnit(unit);
         const endForWeek =
-          useLocaleWeeks && normalizedUnit === "weeks" ? clone(end, { loc: effectiveLoc }) : end;
+          useLocaleWeeks && normalizedUnit === "weeks" && effectiveLoc !== end.loc
+            ? clone(end, { loc: effectiveLoc })
+            : end;
         if (!endForWeek.hasSame(start, normalizedUnit, { useLocaleWeeks })) {
           if (start.isValid && end.isValid && sameEffectiveZone(start, end)) {
             if (

@@ -132,7 +132,7 @@ function highOrderDiffs(cursor, later, units, { plus, setZone }) {
         cursor = probe;
       } else {
         cursor = probe;
-        if (+probe < +later) {
+        if (+probe < +later || probe.wasHole) {
           let nextProbe = plus(earlier, { ...results, [unit]: results[unit] + 1 });
           let steps = 0;
           while (steps < 8 && nextProbe.isValid && nextProbe <= later) {

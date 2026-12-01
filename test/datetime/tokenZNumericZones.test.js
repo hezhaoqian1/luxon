@@ -182,8 +182,8 @@ describe("Token 'z' parsing for IANA zones containing digits", () => {
             expect(DateTime.fromFormatExplain(badPunct, "z").rawMatches).toBeNull();
           }
 
-          // Syntactically matching non-IANA specifiers fail with unsupported zone
-          for (const badZone of ["UTC+5", "GMT+5", "Fantasia/Castle"]) {
+          // Syntactically matching non-IANA, non-FixedOffset specifiers fail with unsupported zone
+          for (const badZone of ["UTC+24", "GMT+5", "Fantasia/Castle"]) {
             const dt = DateTime.fromFormat(`2024-06-15 ${badZone}`, "yyyy-MM-dd z", {
               setZone: true,
             });

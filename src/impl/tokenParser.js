@@ -230,7 +230,7 @@ function unitForToken(token, loc) {
         // we don't support ZZZZ (PST) or ZZZZZ (Pacific Standard Time) in parsing
         // because we don't have any way to figure out what they are
         case "z":
-          return simple(/[a-z][a-z0-9_+/-]{0,255}?/i);
+          return simple(/utc[+-](?:[01]?\d|2[0-3]):[0-5]\d|[a-z][a-z0-9_+/-]{0,255}?/i);
         // this special-case "token" represents a place where a macro-token expanded into a white-space literal
         // in this case we accept any non-newline white-space
         case " ":
@@ -366,6 +366,16 @@ function match(input, regex, handlers) {
   }
 }
 
+const fixedOffsetZoneRegex = /^utc(?:([+-](?:[01]?\d|2[0-3]))(?::([0-5]\d))?)?$/i;
+
+function parseZoneToken(z) {
+  const fixedMatch = fixedOffsetZoneRegex.exec(z);
+  if (fixedMatch) {
+    return FixedOffsetZone.instance(signedOffset(fixedMatch[1], fixedMatch[2]) || 0);
+  }
+  return IANAZone.create(z);
+}
+
 function dateTimeFromMatches(matches) {
   const toField = (token) => {
     switch (token) {
@@ -404,7 +414,7 @@ function dateTimeFromMatches(matches) {
   let zone = null;
   let specificOffset;
   if (!isUndefined(matches.z)) {
-    zone = IANAZone.create(matches.z);
+    zone = parseZoneToken(matches.z);
   }
 
   if (!isUndefined(matches.Z)) {

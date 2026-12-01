@@ -128,11 +128,13 @@ export default class IANAZone extends Zone {
    * @return {string|null}
    */
   static normalizeZone(zone) {
-    if (!zone) {
+    if (typeof zone !== "string" || !/^[A-Za-z]/.test(zone)) {
       return null;
     }
     try {
-      return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
+      const resolved = new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions()
+        .timeZone;
+      return resolved && /^[A-Za-z]/.test(resolved) ? resolved : null;
     } catch (e) {
       return null;
     }

@@ -1177,13 +1177,17 @@ function diffRelative(start, end, opts) {
     return format(differ(opts.unit), opts.unit);
   }
 
+  let lastCount = 0;
+  let lastUnit = opts.units[opts.units.length - 1];
   for (const unit of opts.units) {
     const count = differ(unit);
     if (Math.abs(count) >= 1) {
       return format(count, unit);
     }
+    lastCount = count;
+    lastUnit = unit;
   }
-  return format(start > end ? -0 : 0, opts.units[opts.units.length - 1]);
+  return format(lastCount === 0 ? (start > end ? -0 : 0) : lastCount, lastUnit);
 }
 
 function lastOpts(argList) {

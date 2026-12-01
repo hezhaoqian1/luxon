@@ -153,27 +153,34 @@ const isoTimeOnly = RegExp(`^T?${isoTimeBaseRegex.source}$`);
 // ISO duration parsing
 
 const isoDuration =
-  /^-?P(?=[-\dT])(?:(?:(-?\d{1,309}(?:\.\d{1,325})?)Y)?(?:(-?\d{1,309}(?:\.\d{1,325})?)M)?(?:(-?\d{1,309}(?:\.\d{1,325})?)W)?(?:(-?\d{1,309}(?:\.\d{1,325})?)D)?(?:T(?=[-\d])(?:(-?\d{1,309}(?:\.\d{1,325})?)H)?(?:(-?\d{1,309}(?:\.\d{1,325})?)M)?(?:(-?\d{1,309})(?:[.,](\d{1,325}))?S)?)?)$/;
+  /^-?P(?=[-\dT])(?:(?:(-?\d{1,309}(?:[.,]\d{1,325})?)Y)?(?:(-?\d{1,309}(?:[.,]\d{1,325})?)M)?(?:(-?\d{1,309}(?:[.,]\d{1,325})?)W)?(?:(-?\d{1,309}(?:[.,]\d{1,325})?)D)?(?:T(?=[-\d])(?:(-?\d{1,309}(?:[.,]\d{1,325})?)H)?(?:(-?\d{1,309}(?:[.,]\d{1,325})?)M)?(?:(-?\d{1,309})(?:[.,](\d{1,325}))?S)?)?)$/;
+
+function parseDurationFloat(str) {
+  return parseFloating(str ? str.replace(",", ".") : str);
+}
 
 function extractISODuration(match) {
   const [s, yearStr, monthStr, weekStr, dayStr, hourStr, minuteStr, secondStr, millisecondsStr] =
     match;
 
   const hasNegativePrefix = s[0] === "-";
-  const negativeSeconds = secondStr && secondStr[0] === "-";
+  const negativeSeconds = Boolean(secondStr && secondStr[0] === "-");
 
-  const maybeNegate = (num, force = false) =>
-    num !== undefined && (force || (num && hasNegativePrefix)) ? -num : num;
+  const maybeNegate = (num, negate = hasNegativePrefix) => {
+    if (num === undefined) return undefined;
+    if (num === 0) return 0;
+    return negate ? -num : num;
+  };
 
   const parsed = {
-    years: maybeNegate(parseFloating(yearStr)),
-    months: maybeNegate(parseFloating(monthStr)),
-    weeks: maybeNegate(parseFloating(weekStr)),
-    days: maybeNegate(parseFloating(dayStr)),
-    hours: maybeNegate(parseFloating(hourStr)),
-    minutes: maybeNegate(parseFloating(minuteStr)),
-    seconds: maybeNegate(parseFloating(secondStr), secondStr === "-0"),
-    milliseconds: maybeNegate(parseMillis(millisecondsStr), negativeSeconds),
+    years: maybeNegate(parseDurationFloat(yearStr)),
+    months: maybeNegate(parseDurationFloat(monthStr)),
+    weeks: maybeNegate(parseDurationFloat(weekStr)),
+    days: maybeNegate(parseDurationFloat(dayStr)),
+    hours: maybeNegate(parseDurationFloat(hourStr)),
+    minutes: maybeNegate(parseDurationFloat(minuteStr)),
+    seconds: maybeNegate(parseFloating(secondStr)),
+    milliseconds: maybeNegate(parseMillis(millisecondsStr), hasNegativePrefix !== negativeSeconds),
   };
 
   for (const key in parsed) {

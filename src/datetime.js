@@ -1063,6 +1063,61 @@ function fallbackAlignedDiff(
   }
 }
 
+const RELATIVE_UNIT_RANK = {
+  years: 8,
+  quarters: 7,
+  months: 6,
+  weeks: 5,
+  days: 4,
+  hours: 3,
+  minutes: 2,
+  seconds: 1,
+};
+
+function fullRelativeUnitSpan(earlier, largerUnit, smallerUnit) {
+  try {
+    let ref = earlier;
+    let target = plusNoThrow(ref, { [largerUnit]: 1 });
+    if (!target.isValid && ref.ts > 0) {
+      ref = plusNoThrow(ref, { years: -400 });
+      target = ref.isValid ? plusNoThrow(ref, { [largerUnit]: 1 }) : target;
+    }
+    if (!ref.isValid || !target.isValid) {
+      return NaN;
+    }
+    return target.diff(ref, smallerUnit).get(smallerUnit);
+  } catch (e) {
+    return NaN;
+  }
+}
+
+function carryRelativeRounding(start, end, units, index, count, round, rounding) {
+  const digits = round ? 0 : 2;
+  let curRounded = roundTo(count, digits, rounding);
+  if (!Number.isFinite(curRounded) || Math.abs(curRounded) <= Math.abs(count)) {
+    return null;
+  }
+
+  let curNorm = normalizeRelativeUnit(units[index]);
+  const earlier = start.valueOf() > end.valueOf() ? end : start;
+  const sign = curRounded < 0 ? -1 : 1;
+  let promoted = false;
+
+  for (let j = index - 1; j >= 0; j--) {
+    const prevNorm = normalizeRelativeUnit(units[j]);
+    if (RELATIVE_UNIT_RANK[prevNorm] > RELATIVE_UNIT_RANK[curNorm]) {
+      const span = fullRelativeUnitSpan(earlier, prevNorm, curNorm);
+      if (Number.isFinite(span) && span > 0 && Math.abs(curRounded) >= span) {
+        curNorm = prevNorm;
+        curRounded = sign;
+        promoted = true;
+      }
+    }
+  }
+
+  return promoted ? [curRounded, curNorm] : null;
+}
+
 function diffRelative(start, end, opts) {
   const round = isUndefined(opts.round) ? true : opts.round,
     rounding = isUndefined(opts.rounding) ? "trunc" : opts.rounding,
@@ -1179,13 +1234,34 @@ function diffRelative(start, end, opts) {
 
   let lastCount = 0;
   let lastUnit = opts.units[opts.units.length - 1];
-  for (const unit of opts.units) {
+  for (let i = 0; i < opts.units.length; i++) {
+    const unit = opts.units[i];
     const count = differ(unit);
     if (Math.abs(count) >= 1) {
+      if (!opts.calendary && i > 0) {
+        const carried = carryRelativeRounding(start, end, opts.units, i, count, round, rounding);
+        if (carried) {
+          return format(carried[0], carried[1]);
+        }
+      }
       return format(count, unit);
     }
     lastCount = count;
     lastUnit = unit;
+  }
+  if (!opts.calendary && opts.units.length > 1 && lastCount !== 0) {
+    const carried = carryRelativeRounding(
+      start,
+      end,
+      opts.units,
+      opts.units.length - 1,
+      lastCount,
+      round,
+      rounding
+    );
+    if (carried) {
+      return format(carried[0], carried[1]);
+    }
   }
   return format(lastCount === 0 ? (start > end ? -0 : 0) : lastCount, lastUnit);
 }

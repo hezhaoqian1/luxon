@@ -49,9 +49,9 @@ export default class FixedOffsetZone extends Zone {
   constructor(offset) {
     super();
     /** @private **/
-    this.fixed = offset;
+    this.fixed = offset === 0 ? 0 : offset;
     /** @private **/
-    this.valid = Number.isInteger(offset);
+    this.valid = Number.isInteger(offset) && offset > -1440 && offset < 1440;
   }
 
   /**

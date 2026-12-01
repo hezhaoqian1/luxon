@@ -668,8 +668,12 @@ export default class Locale {
     const specifiedLocale = locale || Settings.defaultLocale;
     // the system locale is useful for human-readable strings but annoying for parsing/formatting known formats
     const localeR = specifiedLocale || (defaultToEN ? "en-US" : systemLocale());
-    const numberingSystemR = numberingSystem || Settings.defaultNumberingSystem;
-    const outputCalendarR = outputCalendar || Settings.defaultOutputCalendar;
+    const numberingSystemR =
+      numberingSystem ||
+      (locale && hasUnicodeKey(locale, "nu") ? null : Settings.defaultNumberingSystem);
+    const outputCalendarR =
+      outputCalendar ||
+      (locale && hasUnicodeKey(locale, "ca") ? null : Settings.defaultOutputCalendar);
     const weekSettingsR = validateWeekSettings(weekSettings) || Settings.defaultWeekSettings;
     return new Locale(
       localeR,
@@ -794,14 +798,18 @@ export default class Locale {
         specifiedLocale ||
         (alts.defaultToEN ? "en-US" : alts.defaultToEN === false ? systemLocale() : this.locale);
       const localeChanging = Boolean(alts.locale || (alts.defaultToEN && !this.specifiedLocale));
-      const keepNs = !localeChanging || this.explicitNumberingSystem;
+      const keepNs =
+        (!localeChanging || this.explicitNumberingSystem) &&
+        !(alts.locale && hasUnicodeKey(alts.locale, "nu"));
       const numberingSystem = alts.numberingSystem || (keepNs ? this.numberingSystem : null);
       const explicitNs = alts.numberingSystem
         ? true
         : keepNs && this.numberingSystem
         ? this.explicitNumberingSystem
         : undefined;
-      const keepCal = !localeChanging || this.explicitOutputCalendar;
+      const keepCal =
+        (!localeChanging || this.explicitOutputCalendar) &&
+        !(alts.locale && hasUnicodeKey(alts.locale, "ca"));
       const outputCalendar = alts.outputCalendar || (keepCal ? this.outputCalendar : null);
       const explicitCal = alts.outputCalendar
         ? true

@@ -129,7 +129,7 @@ function clone(dur, alts, clear = false) {
   // deep merge for vals
   const conf = {
     values: clear ? alts.values : { ...dur.values, ...(alts.values || {}) },
-    loc: dur.loc.clone(alts.loc),
+    loc: alts.loc || dur.loc,
     conversionAccuracy: alts.conversionAccuracy || dur.conversionAccuracy,
     matrix: alts.matrix || (alts.conversionAccuracy ? undefined : dur.matrix),
   };

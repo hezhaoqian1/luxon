@@ -98,8 +98,13 @@ function simple(regex) {
   return { regex, deser: ([s]) => s };
 }
 
+const SPACE_SEPARATOR_REGEX = /[ \u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/;
+const SPACE_SEPARATOR_CLASS = "[ \\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]";
+
 function escapeToken(value) {
-  return value.replace(/[\-\[\]{}()*+?.,\\\^$|#\s]/g, "\\$&");
+  return value.replace(/[\-\[\]{}()*+?.,\\\^$|#\s]/g, (ch) =>
+    SPACE_SEPARATOR_REGEX.test(ch) ? SPACE_SEPARATOR_CLASS : `\\${ch}`
+  );
 }
 
 /**

@@ -6,7 +6,8 @@ import Invalid from "./impl/invalid.js";
 import Formatter from "./impl/formatter.js";
 import * as Formats from "./impl/formats.js";
 import { parseISODate, parseISOIntervalEnd } from "./impl/regexParser.js";
-import { floorMod } from "./impl/util.js";
+import { floorMod, objToLocalTS } from "./impl/util.js";
+import FixedOffsetZone from "./zones/fixedOffsetZone.js";
 import {
   MINUTE_MS,
   HOUR_MS,
@@ -22,6 +23,9 @@ import {
 const INVALID = "Invalid Interval";
 const DAY_MS = 86400000;
 const MAX_DATE = 8640000000000000;
+const MAX_OFFSET_JUMP_MS = 48 * HOUR_MS;
+const MAX_OFFSET_SKIPS = 1440;
+const MAX_CALENDAR_DIP_MS = 21 * DAY_MS;
 
 // Howard Hinnant's proleptic Gregorian civil_from_days:
 // maps integer day number since 1970-01-01 to { year, month } without Date.UTC.
@@ -820,11 +824,49 @@ export default class Interval {
     }
 
     const allNonNegative = Object.values(dur.values).every((v) => Number.isFinite(v) && v >= 0);
+    const hasCalendarUnits =
+      (dur.values.years || 0) !== 0 ||
+      (dur.values.quarters || 0) !== 0 ||
+      (dur.values.months || 0) !== 0 ||
+      (dur.values.weeks || 0) !== 0 ||
+      (dur.values.days || 0) !== 0;
 
     let { s } = this,
       idx = 1,
+      lastIdx = 0,
       consecutiveSkips = 0,
+      calendarDipSkips = 0,
+      offsetJumpSkips = 0,
+      fixedStart,
+      prevFixedMs = NaN,
+      prevOffsetMs = NaN,
+      lastFixedMs = NaN,
       next;
+
+    const evalFixedMs = (stepIdx, preScaled) => {
+      if (fixedStart === undefined) {
+        const localTs = objToLocalTS(this.s.c);
+        fixedStart =
+          Number.isFinite(localTs) && Math.abs(localTs) <= MAX_DATE
+            ? new DateTime({ ts: localTs, zone: FixedOffsetZone.utcInstance })
+            : null;
+      }
+      if (!fixedStart || !fixedStart.isValid) {
+        return NaN;
+      }
+      if (stepIdx === 0) {
+        return +fixedStart;
+      }
+      let stepScaled = preScaled;
+      if (!stepScaled) {
+        if (!Object.values(dur.values).every((x) => Number.isFinite(x * stepIdx))) {
+          return NaN;
+        }
+        stepScaled = dur.mapUnits((x) => x * stepIdx);
+      }
+      const fixedAdded = plusNoThrow(fixedStart, stepScaled);
+      return fixedAdded && fixedAdded.isValid ? +fixedAdded : NaN;
+    };
 
     const results = [];
     while (+s < +this.e) {
@@ -848,21 +890,63 @@ export default class Interval {
         }
         return [];
       }
-      if (+added < +s) {
-        return [];
-      }
-      if (+added === +s) {
-        consecutiveSkips += 1;
-        if (consecutiveSkips > 2) {
+      if (+added <= +s) {
+        if (allNonNegative && hasCalendarUnits && +s + durMs > +s) {
+          const elapsedDipMs = (idx - lastIdx) * durMs;
+          const maxDipSkips = Math.max(MAX_OFFSET_SKIPS, results.length);
+          if (elapsedDipMs <= MAX_CALENDAR_DIP_MS && calendarDipSkips < maxDipSkips) {
+            calendarDipSkips += 1;
+            idx += 1;
+            continue;
+          }
           return [];
         }
-        idx += 1;
-        continue;
+        if (!allNonNegative && !this.s.zone.isUniversal) {
+          if (offsetJumpSkips === 0) {
+            prevFixedMs = evalFixedMs(lastIdx);
+            prevOffsetMs = prevFixedMs - +s;
+            lastFixedMs = idx - 1 === lastIdx ? prevFixedMs : evalFixedMs(idx - 1);
+          }
+          const curFixedMs = evalFixedMs(idx, scaled);
+          const curOffsetMs = curFixedMs - +added;
+          const offsetJumpMs = curOffsetMs - prevOffsetMs;
+          if (
+            Number.isFinite(curFixedMs) &&
+            Number.isFinite(lastFixedMs) &&
+            curFixedMs > lastFixedMs &&
+            offsetJumpMs > 0 &&
+            offsetJumpMs <= MAX_OFFSET_JUMP_MS &&
+            curFixedMs - prevFixedMs <= MAX_OFFSET_JUMP_MS
+          ) {
+            offsetJumpSkips += 1;
+            if (offsetJumpSkips > MAX_OFFSET_SKIPS) {
+              return [];
+            }
+            lastFixedMs = curFixedMs;
+            idx += 1;
+            continue;
+          }
+          if (offsetJumpSkips > 0) {
+            lastFixedMs = curFixedMs;
+          }
+        }
+        if (+added === +s) {
+          consecutiveSkips += 1;
+          if (consecutiveSkips > 2) {
+            return [];
+          }
+          idx += 1;
+          continue;
+        }
+        return [];
       }
       consecutiveSkips = 0;
+      calendarDipSkips = 0;
+      offsetJumpSkips = 0;
       next = +added > +this.e ? this.e : added;
       results.push(Interval.fromDateTimes(s, next));
       s = next;
+      lastIdx = idx;
       idx += 1;
     }
 

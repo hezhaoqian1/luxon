@@ -1162,7 +1162,7 @@ function diffRelative(start, end, opts) {
       }
     };
 
-  if (opts.calendary && start.isValid && end.isValid && !sameEffectiveZone(start, end)) {
+  if (start.isValid && end.isValid && !sameEffectiveZone(start, end)) {
     try {
       const projected = setZoneNoThrow(start, end.zone);
       if (projected.isValid) {

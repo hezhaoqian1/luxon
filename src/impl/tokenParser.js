@@ -29,10 +29,13 @@ function oneOf(strings, startIndex) {
   if (strings === null) {
     return null;
   } else {
+    const stripped = strings.map(stripInsensitivities);
+    const sorted = strings
+      .map((s, idx) => ({ raw: s, strippedLen: stripped[idx].length }))
+      .sort((a, b) => b.strippedLen - a.strippedLen || b.raw.length - a.raw.length);
     return {
-      regex: RegExp(strings.map(fixListRegex).join("|")),
-      deser: ([s]) =>
-        strings.findIndex((i) => stripInsensitivities(s) === stripInsensitivities(i)) + startIndex,
+      regex: RegExp(sorted.map((item) => fixListRegex(item.raw)).join("|")),
+      deser: ([s]) => stripped.indexOf(stripInsensitivities(s)) + startIndex,
     };
   }
 }

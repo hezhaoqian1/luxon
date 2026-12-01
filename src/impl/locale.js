@@ -494,6 +494,7 @@ class PolyNumberFormatter {
 class PolyDateFormatter {
   constructor(dt, intl, opts, locale) {
     this.opts = opts;
+    this.intl = intl;
     this.originalZone = undefined;
     this.originalTs = dt.ts;
     this.locale = locale || dt.locale;
@@ -597,16 +598,45 @@ class PolyDateFormatter {
           : this.opts.timeStyle === "long"
           ? "short"
           : undefined);
-      const formatSplit = () => {
-        const sep =
-          typeof getRangeSeparator === "function"
-            ? getRangeSeparator(this.dtf.resolvedOptions().locale)
-            : " \u2013 ";
-        const formatSingle = (date, ts) => {
-          if (typeof this.dtf.formatToParts !== "function") {
-            return this.dtf.format(date);
+      const formatSplit = (rangeParts) => {
+        const resolved = this.dtf.resolvedOptions();
+        let promotedOpts = null;
+        let singleUnits = null;
+        if (Array.isArray(rangeParts) && !resolved.dateStyle && !resolved.timeStyle) {
+          for (let i = 0; i < rangeParts.length; i++) {
+            const type = rangeParts[i].type;
+            const unit = type === "relatedYear" || type === "yearName" ? "year" : type;
+            if ((unit === "year" || unit === "month" || unit === "day") && !this.opts[unit]) {
+              if (typeof this.dtf.formatToParts === "function") {
+                if (singleUnits === null) {
+                  singleUnits = new Set();
+                  const sp = this.dtf.formatToParts(startShifted);
+                  for (let j = 0; j < sp.length; j++) {
+                    const st = sp[j].type;
+                    singleUnits.add(st === "relatedYear" || st === "yearName" ? "year" : st);
+                  }
+                }
+                if (!singleUnits.has(unit)) {
+                  if (!promotedOpts) promotedOpts = {};
+                  promotedOpts[unit] = "numeric";
+                }
+              } else if (!resolved[unit]) {
+                if (!promotedOpts) promotedOpts = {};
+                promotedOpts[unit] = "numeric";
+              }
+            }
           }
-          return this.dtf
+        }
+        const splitDtf = promotedOpts
+          ? getCachedDTF(this.intl, { ...this.opts, ...promotedOpts, timeZone: "UTC" })
+          : this.dtf;
+        const sep =
+          typeof getRangeSeparator === "function" ? getRangeSeparator(resolved.locale) : " \u2013 ";
+        const formatSingle = (date, ts) => {
+          if (typeof splitDtf.formatToParts !== "function") {
+            return splitDtf.format(date);
+          }
+          return splitDtf
             .formatToParts(date)
             .map((part) =>
               part.type === "timeZoneName"
@@ -640,7 +670,20 @@ class PolyDateFormatter {
         throw e;
       }
       const hasEndRange = parts.some((p) => p.source === "endRange");
-      const hasSharedTz = parts.some((p) => p.type === "timeZoneName" && p.source === "shared");
+      let hasStartTz = false;
+      let hasEndTz = false;
+      let hasSharedTz = false;
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i].type === "timeZoneName") {
+          if (parts[i].source === "startRange") {
+            hasStartTz = true;
+          } else if (parts[i].source === "endRange") {
+            hasEndTz = true;
+          } else {
+            hasSharedTz = true;
+          }
+        }
+      }
       let needsSplit = false;
       if (startTs !== endTs) {
         if (!hasEndRange && start.offset !== endOffset) {
@@ -655,7 +698,11 @@ class PolyDateFormatter {
             needsSplit = true;
           }
         }
-        if (!needsSplit && hasSharedTz) {
+        if (
+          !needsSplit &&
+          !(hasStartTz && hasEndTz) &&
+          (hasSharedTz || hasStartTz || hasEndTz || format)
+        ) {
           const startTz = this.originalZone.offsetName(startTs, {
             locale: this.locale,
             format,
@@ -670,7 +717,7 @@ class PolyDateFormatter {
         }
       }
       if (needsSplit) {
-        return formatSplit();
+        return formatSplit(parts);
       }
       return parts
         .map((part) => {

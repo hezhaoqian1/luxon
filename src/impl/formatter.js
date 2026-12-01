@@ -337,10 +337,24 @@ export default class Formatter {
     ) {
       const parts = df.dtf.formatRangeToParts(startDate, endDate);
       const hasEndRange = parts.some((p) => p.source === "endRange");
-      const hasSharedTz = parts.some((p) => p.type === "timeZoneName" && p.source === "shared");
+      let hasStartTz = false;
+      let hasEndTz = false;
+      let hasSharedTz = false;
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i].type === "timeZoneName") {
+          if (parts[i].source === "startRange") {
+            hasStartTz = true;
+          } else if (parts[i].source === "endRange") {
+            hasEndTz = true;
+          } else {
+            hasSharedTz = true;
+          }
+        }
+      }
+      let resolved;
       let needsSplit = false;
       if (!hasEndRange) {
-        const resolved = df.dtf.resolvedOptions();
+        resolved = df.dtf.resolvedOptions();
         if (
           resolved.hour ||
           resolved.minute ||
@@ -351,16 +365,60 @@ export default class Formatter {
           needsSplit = true;
         }
       }
-      if (!needsSplit && hasSharedTz) {
-        const startTz = extractTimeZoneNamePart(df.dtf, startDate);
-        const endTz = extractTimeZoneNamePart(df.dtf, endDate);
-        if (startTz !== null && endTz !== null && startTz !== endTz) {
-          needsSplit = true;
+      if (!needsSplit && !(hasStartTz && hasEndTz)) {
+        let shouldCheckTz = hasSharedTz || hasStartTz || hasEndTz;
+        if (!shouldCheckTz) {
+          resolved = resolved || df.dtf.resolvedOptions();
+          shouldCheckTz = Boolean(
+            resolved.timeZoneName || resolved.timeStyle === "full" || resolved.timeStyle === "long"
+          );
+        }
+        if (shouldCheckTz) {
+          const startTz = extractTimeZoneNamePart(df.dtf, startDate);
+          const endTz = extractTimeZoneNamePart(df.dtf, endDate);
+          if (startTz !== null && endTz !== null && startTz !== endTz) {
+            needsSplit = true;
+          }
         }
       }
       if (needsSplit) {
-        const sep = getLocaleRangeSeparator(df.dtf.resolvedOptions().locale);
-        return `${df.dtf.format(startDate)}${sep}${df.dtf.format(endDate)}`;
+        resolved = resolved || df.dtf.resolvedOptions();
+        let promotedOpts = null;
+        let singleUnits = null;
+        if (!resolved.dateStyle && !resolved.timeStyle) {
+          for (let i = 0; i < parts.length; i++) {
+            const type = parts[i].type;
+            const unit = type === "relatedYear" || type === "yearName" ? "year" : type;
+            if (
+              (unit === "year" || unit === "month" || unit === "day") &&
+              !(opts && opts[unit]) &&
+              !(this.opts && this.opts[unit])
+            ) {
+              if (typeof df.dtf.formatToParts === "function") {
+                if (singleUnits === null) {
+                  singleUnits = new Set();
+                  const sp = df.dtf.formatToParts(startDate);
+                  for (let j = 0; j < sp.length; j++) {
+                    const st = sp[j].type;
+                    singleUnits.add(st === "relatedYear" || st === "yearName" ? "year" : st);
+                  }
+                }
+                if (!singleUnits.has(unit)) {
+                  if (!promotedOpts) promotedOpts = {};
+                  promotedOpts[unit] = "numeric";
+                }
+              } else if (!resolved[unit]) {
+                if (!promotedOpts) promotedOpts = {};
+                promotedOpts[unit] = "numeric";
+              }
+            }
+          }
+        }
+        const splitDtf = promotedOpts
+          ? this.dtFormatter(interval.start, { ...opts, ...promotedOpts }).dtf
+          : df.dtf;
+        const sep = getLocaleRangeSeparator(resolved.locale);
+        return `${splitDtf.format(startDate)}${sep}${splitDtf.format(endDate)}`;
       }
       return parts.map((p) => p.value).join("");
     }

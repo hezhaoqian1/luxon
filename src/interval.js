@@ -722,7 +722,17 @@ export default class Interval {
       }
       return this.count(normalizedUnit, opts) === 1;
     }
-    return this.s.hasSame(plusNoThrow(this.e, -1), normalizedUnit, opts);
+    const firstTs = Math.floor(this.s.ts);
+    const lastTs = Math.max(firstTs, Math.ceil(this.e.ts) - 1);
+    const startDT =
+      firstTs === this.s.ts
+        ? this.s
+        : new DateTime({ ts: firstTs, zone: this.s.zone, loc: this.s.loc });
+    const endDT =
+      lastTs === this.e.ts
+        ? this.e
+        : new DateTime({ ts: lastTs, zone: this.e.zone, loc: this.e.loc });
+    return startDT.hasSame(endDT, normalizedUnit, opts);
   }
 
   /**

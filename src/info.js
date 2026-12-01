@@ -3,22 +3,29 @@ import Locale from "./impl/locale.js";
 import IANAZone from "./zones/IANAZone.js";
 import { normalizeZone } from "./impl/zoneUtil.js";
 
-import { hasLocaleWeekInfo, hasRelative, objToLocalTS } from "./impl/util.js";
+import { daysFromCivil, hasLocaleWeekInfo, hasRelative } from "./impl/util.js";
 
 const MAX_DATE = 8640000000000000;
 const DAY_MS = 86400000;
+const HOUR_MS = 3600000;
+const HALF_DAY_MS = 43200000;
 const SAFE_MAX_DATE = MAX_DATE - DAY_MS;
+const DST_PROBE_STEP_MS = 5 * DAY_MS;
 
-function localNoonTS(year, month, day) {
-  return objToLocalTS({
-    year,
-    month,
-    day,
-    hour: 12,
-    minute: 0,
-    second: 0,
-    millisecond: 0,
-  });
+// Howard Hinnant's proleptic Gregorian civil_from_days (year only):
+// avoids Date.UTC 0..99 remapping and +-MAX_DATE Invalid Date overflow.
+function yearFromLocalTS(localTs) {
+  const z = Math.floor(localTs / DAY_MS) + 719468;
+  const era = Math.floor(z / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.floor(
+    (doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365
+  );
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const m = mp + (mp < 10 ? 3 : -9);
+  return y + (m <= 2 ? 1 : 0);
 }
 
 /**
@@ -57,35 +64,75 @@ export default class Info {
     }
 
     const approxOffsetMs = Math.round(nowOffset * 60000);
-    const localNowTs = nowTs + approxOffsetMs;
-    const year = new Date(Math.abs(localNowTs) <= MAX_DATE ? localNowTs : nowTs).getUTCFullYear();
+    const year = yearFromLocalTS(nowTs + approxOffsetMs);
     if (!Number.isFinite(year)) {
       return true;
     }
 
+    const jan1LocalTS = daysFromCivil(year, 1, 1) * DAY_MS;
+    const nextJan1LocalTS = daysFromCivil(year + 1, 1, 1) * DAY_MS;
     const baseOffset = nowOffset;
-    const differsAt = (month, day) => {
-      const sampleTs = localNoonTS(year, month, day) - approxOffsetMs;
+
+    const differsAtTs = (sampleTs) => {
       if (!(Math.abs(sampleTs) <= SAFE_MAX_DATE)) {
         return false;
       }
-      return resolvedZone.offset(sampleTs) !== baseOffset;
+      const off = resolvedZone.offset(sampleTs);
+      if (!Number.isFinite(off) || off === baseOffset) {
+        return false;
+      }
+      const sampleLocalTs = sampleTs + Math.round(off * 60000);
+      return sampleLocalTs >= jan1LocalTS && sampleLocalTs < nextJan1LocalTS;
     };
 
-    if (differsAt(1, 1) || differsAt(7, 1)) {
+    if (
+      differsAtTs(jan1LocalTS + HALF_DAY_MS - approxOffsetMs) ||
+      differsAtTs(daysFromCivil(year, 7, 1) * DAY_MS + HALF_DAY_MS - approxOffsetMs)
+    ) {
       return true;
     }
 
-    for (let month = 1; month <= 12; month++) {
-      if (month !== 1 && month !== 7 && differsAt(month, 1)) {
-        return true;
+    const jan1Approx = jan1LocalTS - approxOffsetMs;
+    if (Math.abs(jan1Approx) <= SAFE_MAX_DATE) {
+      const oStart = resolvedZone.offset(jan1Approx);
+      if (Number.isFinite(oStart) && oStart !== baseOffset) {
+        const localStart = jan1Approx + Math.round(oStart * 60000);
+        if (
+          (localStart >= jan1LocalTS && localStart < nextJan1LocalTS) ||
+          differsAtTs(jan1LocalTS - Math.round(oStart * 60000))
+        ) {
+          return true;
+        }
       }
-      if (differsAt(month, 15)) {
+    }
+    if (differsAtTs(jan1Approx - 1) || differsAtTs(jan1Approx - HOUR_MS)) {
+      return true;
+    }
+
+    const dec31EndApprox = nextJan1LocalTS - approxOffsetMs - 1;
+    if (Math.abs(dec31EndApprox) <= SAFE_MAX_DATE) {
+      const oEnd = resolvedZone.offset(dec31EndApprox);
+      if (Number.isFinite(oEnd) && oEnd !== baseOffset) {
+        const localEnd = dec31EndApprox + Math.round(oEnd * 60000);
+        if (
+          (localEnd >= jan1LocalTS && localEnd < nextJan1LocalTS) ||
+          differsAtTs(nextJan1LocalTS - Math.round(oEnd * 60000) - 1)
+        ) {
+          return true;
+        }
+      }
+    }
+    if (differsAtTs(dec31EndApprox + 1) || differsAtTs(dec31EndApprox + HOUR_MS)) {
+      return true;
+    }
+
+    for (let t = jan1Approx + DST_PROBE_STEP_MS; t < dec31EndApprox; t += DST_PROBE_STEP_MS) {
+      if (differsAtTs(t)) {
         return true;
       }
     }
 
-    return differsAt(12, 31);
+    return false;
   }
 
   /**

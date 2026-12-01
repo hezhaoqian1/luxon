@@ -827,17 +827,24 @@ function setZoneNoThrow(
 ) {
   if (!inst.isValid) return inst;
   zone = normalizeZone(zone, Settings.defaultZone);
-  if (zone.equals(inst.zone)) {
+  const sameZone = zone.equals(inst.zone);
+  const checkSystemOffset = sameZone && zone.type === "system";
+  const liveOffset = checkSystemOffset ? zone.offset(inst.ts) : undefined;
+  if (sameZone && (!checkSystemOffset || liveOffset === inst.o)) {
     return inst;
   } else if (!zone.isValid) {
     return new DateTime({ invalid: unsupportedZone(zone) });
   } else {
     let newTS = inst.ts;
+    let o = liveOffset;
     let wasHole = false;
     if (keepLocalTime || keepCalendarTime) {
-      const offsetGuess = zone.offset(inst.ts);
+      const offsetGuess = checkSystemOffset ? liveOffset : zone.offset(inst.ts);
       const asObj = inst.toObject();
-      [newTS, , wasHole] = objToTS(asObj, offsetGuess, zone);
+      [newTS, o, wasHole] = objToTS(asObj, offsetGuess, zone);
+    }
+    if (sameZone) {
+      return new DateTime({ ts: newTS, zone, loc: inst.loc, o, wasHole });
     }
     return clone(inst, { ts: newTS, zone, wasHole });
   }

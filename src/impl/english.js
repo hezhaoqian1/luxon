@@ -1,5 +1,5 @@
 import * as Formats from "./formats.js";
-import { pick } from "./util.js";
+import { hasOwnProperty, pick } from "./util.js";
 
 function stringify(obj) {
   return JSON.stringify(obj, Object.keys(obj).sort());
@@ -124,6 +124,17 @@ export function eraForDateTime(dt, length) {
   return eras(length)[dt.year < 0 ? 0 : 1];
 }
 
+const singularRelativeUnits = {
+  year: "years",
+  quarter: "quarters",
+  month: "months",
+  week: "weeks",
+  day: "days",
+  hour: "hours",
+  minute: "minutes",
+  second: "seconds",
+};
+
 export function formatRelativeTime(unit, count, numeric = "always", narrow = false) {
   const units = {
     years: ["year", "yr."],
@@ -136,17 +147,22 @@ export function formatRelativeTime(unit, count, numeric = "always", narrow = fal
     seconds: ["second", "sec."],
   };
 
-  const lastable = ["hours", "minutes", "seconds"].indexOf(unit) === -1;
+  const lowered = typeof unit === "string" ? unit.toLowerCase() : unit;
+  const normalizedUnit = hasOwnProperty(singularRelativeUnits, lowered)
+    ? singularRelativeUnits[lowered]
+    : lowered;
+
+  const lastable = ["hours", "minutes", "seconds"].indexOf(normalizedUnit) === -1;
 
   if (numeric === "auto" && lastable) {
-    const isDay = unit === "days";
+    const isDay = normalizedUnit === "days";
     switch (count) {
       case 1:
-        return isDay ? "tomorrow" : `next ${units[unit][0]}`;
+        return isDay ? "tomorrow" : `next ${units[normalizedUnit][0]}`;
       case -1:
-        return isDay ? "yesterday" : `last ${units[unit][0]}`;
+        return isDay ? "yesterday" : `last ${units[normalizedUnit][0]}`;
       case 0:
-        return isDay ? "today" : `this ${units[unit][0]}`;
+        return isDay ? "today" : `this ${units[normalizedUnit][0]}`;
       default: // fall through
     }
   }
@@ -154,14 +170,14 @@ export function formatRelativeTime(unit, count, numeric = "always", narrow = fal
   const isInPast = Object.is(count, -0) || count < 0,
     fmtValue = Math.abs(count),
     singular = fmtValue === 1,
-    lilUnits = units[unit],
+    lilUnits = units[normalizedUnit],
     fmtUnit = narrow
       ? singular
         ? lilUnits[1]
         : lilUnits[2] || lilUnits[1]
       : singular
-      ? units[unit][0]
-      : unit;
+      ? units[normalizedUnit][0]
+      : normalizedUnit;
   return isInPast ? `${fmtValue} ${fmtUnit} ago` : `in ${fmtValue} ${fmtUnit}`;
 }
 

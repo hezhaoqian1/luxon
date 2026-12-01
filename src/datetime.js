@@ -20,6 +20,7 @@ import {
   objToLocalTS,
   padStart,
   floorMod,
+  hasOwnProperty,
 } from "./impl/util.js";
 import { normalizeZone } from "./impl/zoneUtil.js";
 import diff from "./impl/diff.js";
@@ -987,6 +988,33 @@ function alignedUnitTs(dt, aligned, normalizedUnit, startOfWeek = 1) {
   return localTS - Math.round(dt.o * MINUTE_MS);
 }
 
+const relativeUnits = {
+  year: "years",
+  years: "years",
+  quarter: "quarters",
+  quarters: "quarters",
+  month: "months",
+  months: "months",
+  week: "weeks",
+  weeks: "weeks",
+  day: "days",
+  days: "days",
+  hour: "hours",
+  hours: "hours",
+  minute: "minutes",
+  minutes: "minutes",
+  second: "seconds",
+  seconds: "seconds",
+};
+
+function normalizeRelativeUnit(unit) {
+  const lower = typeof unit === "string" ? unit.toLowerCase() : unit;
+  if (hasOwnProperty(relativeUnits, lower)) {
+    return relativeUnits[lower];
+  }
+  throw new InvalidUnitError(unit);
+}
+
 function fallbackAlignedDiff(
   start,
   end,
@@ -1048,13 +1076,14 @@ function diffRelative(start, end, opts) {
     useLocaleWeeks = Boolean(opts.useLocaleWeeks),
     startOfWeek = opts.calendary && useLocaleWeeks ? effectiveLoc.getStartOfWeek() : 1,
     format = (c, unit) => {
+      const normalizedUnit = normalizeRelativeUnit(unit);
       c = roundTo(c, round || opts.calendary ? 0 : 2, opts.calendary ? "round" : rounding);
       const formatter = effectiveLoc.relFormatter(opts);
-      return formatter.format(c, unit);
+      return formatter.format(c, normalizedUnit);
     },
     differ = (unit) => {
+      const normalizedUnit = normalizeRelativeUnit(unit);
       if (opts.calendary) {
-        const normalizedUnit = Duration.normalizeUnit(unit);
         const endForWeek =
           useLocaleWeeks && normalizedUnit === "weeks" && effectiveLoc !== end.loc
             ? clone(end, { loc: effectiveLoc })
@@ -1129,7 +1158,7 @@ function diffRelative(start, end, opts) {
           return endAligned.diff(startAligned, normalizedUnit).get(normalizedUnit);
         } else return 0;
       } else {
-        return end.diff(start, unit).get(unit);
+        return end.diff(start, normalizedUnit).get(normalizedUnit);
       }
     };
 

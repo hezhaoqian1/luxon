@@ -485,6 +485,124 @@ class PolyDateFormatter {
     return parts;
   }
 
+  formatRange(start, end, getRangeSeparator) {
+    if (this.originalZone && this.originalZone.type !== "fixed") {
+      const startTs = this.originalTs;
+      const endTs = end.ts;
+      const startShifted = this.dt.toJSDate();
+      const endOffset = this.originalZone.offset(endTs);
+      const endShifted = endOffset === 0 ? end.toJSDate() : new Date(endTs + endOffset * 60000);
+      const startShiftedMs = startShifted.getTime();
+      const endShiftedMs = endShifted.getTime();
+      if (Number.isNaN(startShiftedMs) || Number.isNaN(endShiftedMs)) {
+        return this.dtf.formatRange(start.toJSDate(), end.toJSDate());
+      }
+      const format =
+        this.opts.timeZoneName ||
+        (this.opts.timeStyle === "full"
+          ? "long"
+          : this.opts.timeStyle === "long"
+          ? "short"
+          : undefined);
+      const formatSplit = () => {
+        const sep =
+          typeof getRangeSeparator === "function"
+            ? getRangeSeparator(this.dtf.resolvedOptions().locale)
+            : " \u2013 ";
+        const formatSingle = (date, ts) => {
+          if (typeof this.dtf.formatToParts !== "function") {
+            return this.dtf.format(date);
+          }
+          return this.dtf
+            .formatToParts(date)
+            .map((part) =>
+              part.type === "timeZoneName"
+                ? this.originalZone.offsetName(ts, {
+                    locale: this.locale,
+                    format,
+                  })
+                : part.value
+            )
+            .join("");
+        };
+        return `${formatSingle(startShifted, startTs)}${sep}${formatSingle(endShifted, endTs)}`;
+      };
+      if (typeof this.dtf.formatRangeToParts !== "function") {
+        try {
+          return this.dtf.formatRange(startShifted, endShifted);
+        } catch (e) {
+          if (e instanceof RangeError && startShiftedMs > endShiftedMs) {
+            return formatSplit();
+          }
+          throw e;
+        }
+      }
+      let parts;
+      try {
+        parts = this.dtf.formatRangeToParts(startShifted, endShifted);
+      } catch (e) {
+        if (e instanceof RangeError && startShiftedMs > endShiftedMs) {
+          return formatSplit();
+        }
+        throw e;
+      }
+      const hasEndRange = parts.some((p) => p.source === "endRange");
+      const hasSharedTz = parts.some((p) => p.type === "timeZoneName" && p.source === "shared");
+      let needsSplit = false;
+      if (startTs !== endTs) {
+        if (!hasEndRange && start.offset !== endOffset) {
+          const resolved = this.dtf.resolvedOptions();
+          if (
+            resolved.hour ||
+            resolved.minute ||
+            resolved.second ||
+            resolved.fractionalSecondDigits ||
+            resolved.timeStyle
+          ) {
+            needsSplit = true;
+          }
+        }
+        if (!needsSplit && hasSharedTz) {
+          const startTz = this.originalZone.offsetName(startTs, {
+            locale: this.locale,
+            format,
+          });
+          const endTz = this.originalZone.offsetName(endTs, {
+            locale: this.locale,
+            format,
+          });
+          if (startTz !== endTz) {
+            needsSplit = true;
+          }
+        }
+      }
+      if (needsSplit) {
+        return formatSplit();
+      }
+      return parts
+        .map((part) => {
+          if (part.type === "timeZoneName") {
+            const ts =
+              part.source === "endRange"
+                ? endTs
+                : part.source === "startRange"
+                ? startTs
+                : hasEndRange
+                ? endTs
+                : startTs;
+            return this.originalZone.offsetName(ts, {
+              locale: this.locale,
+              format,
+            });
+          } else {
+            return part.value;
+          }
+        })
+        .join("");
+    }
+    return this.dtf.formatRange(start.toJSDate(), end.toJSDate());
+  }
+
   resolvedOptions() {
     return this.dtf.resolvedOptions();
   }

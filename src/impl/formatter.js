@@ -243,7 +243,7 @@ export default class Formatter {
       }
       return parts.map((p) => p.value).join("");
     }
-    return df.dtf.formatRange(startDate, endDate);
+    return df.formatRange(interval.start, interval.end, getLocaleRangeSeparator);
   }
 
   resolvedOptions(dt, opts) {

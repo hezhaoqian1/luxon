@@ -664,16 +664,14 @@ export default class Formatter {
             signDisplay = "auto";
           }
           let value = lildur.get(mapped) * inversionFactor;
-          // When the negative sign is only shown on the largest unit (signMode
-          // "negativeLargestOnly") and that unit rounds to zero, "auto" sign display
-          // would drop the sign entirely (positive zero formats without a sign),
-          // making a negative duration indistinguishable from a positive one. Use
-          // negative zero so the sign is preserved on the largest unit.
+          // Preserve the negative sign on zero-valued units of a negative duration:
+          // - in "negativeLargestOnly", on the largest unit so the sign is not dropped;
+          // - in "all", on every zero unit so signDisplay "always" emits "-" instead of "+".
           if (
-            this.opts.signMode === "negativeLargestOnly" &&
-            mapped === info.largestUnit &&
             info.isNegativeDuration &&
-            value === 0
+            value === 0 &&
+            (this.opts.signMode === "all" ||
+              (this.opts.signMode === "negativeLargestOnly" && mapped === info.largestUnit))
           ) {
             value = -0;
           }

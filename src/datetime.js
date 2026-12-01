@@ -1186,6 +1186,8 @@ const zoneOffsetGuessCache = new Map();
 
 const DST_MAX_SPAN_MS = 350 * DAY_MS;
 const DST_STAIR_SPAN_MS = 400 * DAY_MS;
+const DST_MULTIYEAR_SPAN_MS = 1200 * DAY_MS;
+const DST_MULTIYEAR_SAMPLE_MS = 90 * DAY_MS;
 const DST_ABOLISH_SPAN_MS = 270 * DAY_MS;
 const DST_HALF_SPAN_MS = 175 * DAY_MS;
 const DST_PROBE_STEP_MS = 5 * DAY_MS;
@@ -1330,6 +1332,18 @@ function findOffsetNameTransition(zone, lo, hi, startName) {
   return hi;
 }
 
+function readOffsetName(zone, ts) {
+  if (typeof zone.offsetName !== "function") {
+    return null;
+  }
+  try {
+    const name = zone.offsetName(ts, DST_NAME_OPTS);
+    return typeof name === "string" && name ? name : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 function readOffsetNameBounds(zone, startTs, endTs) {
   if (typeof zone.offsetName !== "function" || startTs >= endTs) {
     return null;
@@ -1352,6 +1366,86 @@ function safeFindOffsetNameTransition(zone, lo, hi, startName) {
   } catch (e) {
     return null;
   }
+}
+
+function checkMultiYearDstDome(
+  zone,
+  ts,
+  o,
+  knownPrev,
+  prevSearchedMs,
+  knownNext,
+  nextSearchedMs,
+  canCache,
+  cacheKey
+) {
+  const curName = readOffsetName(zone, ts);
+  if (!curName || !DST_DAYLIGHT_NAME_RE.test(curName)) {
+    return false;
+  }
+
+  let domePrev = knownPrev;
+  if (!domePrev) {
+    const backAnchor = ts - prevSearchedMs;
+    const minPrevTs = knownNext
+      ? knownNext.ts - DST_MULTIYEAR_SPAN_MS
+      : ts + nextSearchedMs - DST_MULTIYEAR_SPAN_MS;
+    const backRem = backAnchor - minPrevTs;
+    if (backAnchor <= -MAX_DATE || backRem <= 0 || zone.offset(backAnchor) !== o) {
+      return false;
+    }
+    domePrev = findOffsetTransition(zone, backAnchor, o, -1, backRem);
+  }
+  if (!domePrev || domePrev.offset >= o || o - domePrev.offset < 20) {
+    return false;
+  }
+
+  let domeNext = knownNext;
+  if (!domeNext) {
+    const maxEnd = Math.min(MAX_DATE, domePrev.ts + DST_MULTIYEAR_SPAN_MS);
+    const fwdAnchor = ts + nextSearchedMs;
+    const fwdRem = maxEnd - fwdAnchor;
+    if (fwdAnchor >= MAX_DATE || fwdRem <= 0 || zone.offset(fwdAnchor) !== o) {
+      return false;
+    }
+    domeNext = findOffsetTransition(zone, fwdAnchor, o, 1, fwdRem);
+  }
+  if (
+    !domeNext ||
+    domeNext.offset >= o ||
+    o - domeNext.offset < 20 ||
+    domePrev.ts >= domeNext.ts - 1 ||
+    domeNext.ts - domePrev.ts >= DST_MULTIYEAR_SPAN_MS
+  ) {
+    return false;
+  }
+
+  const startName = readOffsetName(zone, domePrev.ts);
+  const endName = readOffsetName(zone, domeNext.ts - 1);
+  if (
+    !startName ||
+    !endName ||
+    !DST_DAYLIGHT_NAME_RE.test(startName) ||
+    !DST_DAYLIGHT_NAME_RE.test(endName)
+  ) {
+    return false;
+  }
+
+  for (
+    let t = domePrev.ts + DST_MULTIYEAR_SAMPLE_MS;
+    t < domeNext.ts - 1;
+    t += DST_MULTIYEAR_SAMPLE_MS
+  ) {
+    const sampleName = readOffsetName(zone, t);
+    if (!sampleName || !DST_DAYLIGHT_NAME_RE.test(sampleName)) {
+      return false;
+    }
+  }
+
+  if (canCache) {
+    cacheDstSegment(cacheKey, domePrev.ts, domeNext.ts, o, true);
+  }
+  return true;
 }
 
 function cacheDstSegment(zoneName, start, end, o, isDST) {
@@ -1446,6 +1540,21 @@ function computeIsInDST(zone, ts, o) {
             }
           }
         }
+      }
+      if (
+        checkMultiYearDstDome(
+          zone,
+          ts,
+          o,
+          prevNear,
+          DST_STAIR_SPAN_MS,
+          null,
+          DST_MAX_SPAN_MS,
+          canCache,
+          cacheKey
+        )
+      ) {
+        return true;
       }
       if (canCache) {
         const safeStart = prevNear ? prevNear.ts : ts - (DST_STAIR_SPAN_MS - DST_ABOLISH_SPAN_MS);
@@ -1664,6 +1773,21 @@ function computeIsInDST(zone, ts, o) {
         return ts >= splitTs;
       }
     }
+  }
+  if (
+    checkMultiYearDstDome(
+      zone,
+      ts,
+      o,
+      prev,
+      DST_STAIR_SPAN_MS,
+      next,
+      DST_MAX_SPAN_MS,
+      canCache,
+      cacheKey
+    )
+  ) {
+    return true;
   }
   if (canCache) {
     cacheDstSegment(cacheKey, lo, next.ts, o, false);

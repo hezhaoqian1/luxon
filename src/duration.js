@@ -146,6 +146,37 @@ function durationToMillis(matrix, vals) {
   return sum;
 }
 
+const DEKKER_SPLIT = 134217729; // 2^27 + 1
+
+// Exact reduced rationals (P / Q, Q > 1) for non-integer entries of accurateMatrix,
+// indexed by hiIdx * 9 + loIdx (hiIdx in 0..2, loIdx in 3..6).
+const ACCURATE_RAT_NUM = new Int32Array(81);
+const ACCURATE_RAT_DEN = new Int32Array(81);
+ACCURATE_RAT_NUM[3] = 20871;
+ACCURATE_RAT_DEN[3] = 400;
+ACCURATE_RAT_NUM[4] = 146097;
+ACCURATE_RAT_DEN[4] = 400;
+ACCURATE_RAT_NUM[5] = 438291;
+ACCURATE_RAT_DEN[5] = 50;
+ACCURATE_RAT_NUM[6] = 2629746;
+ACCURATE_RAT_DEN[6] = 5;
+ACCURATE_RAT_NUM[12] = 20871;
+ACCURATE_RAT_DEN[12] = 1600;
+ACCURATE_RAT_NUM[13] = 146097;
+ACCURATE_RAT_DEN[13] = 1600;
+ACCURATE_RAT_NUM[14] = 438291;
+ACCURATE_RAT_DEN[14] = 200;
+ACCURATE_RAT_NUM[15] = 1314873;
+ACCURATE_RAT_DEN[15] = 10;
+ACCURATE_RAT_NUM[21] = 6957;
+ACCURATE_RAT_DEN[21] = 1600;
+ACCURATE_RAT_NUM[22] = 48699;
+ACCURATE_RAT_DEN[22] = 1600;
+ACCURATE_RAT_NUM[23] = 146097;
+ACCURATE_RAT_DEN[23] = 200;
+ACCURATE_RAT_NUM[24] = 438291;
+ACCURATE_RAT_DEN[24] = 10;
+
 function isValidConversionFactor(conv) {
   return Number.isFinite(conv) && conv > 0;
 }
@@ -155,24 +186,91 @@ function twoSumInexact(a, b, sum) {
   return a - (sum - v) + (b - v) !== 0;
 }
 
-function isExactInputValue(v) {
-  return Number.isSafeInteger(v) || (Math.abs(v) <= 4294967296 && Number.isInteger(v * 1024));
+// Pure ES2019 exact ULP of a finite number v: 2^(floor(log2(|v|)) - 52), or Number.MIN_VALUE for subnormals.
+function ulpOf(v) {
+  const a = Math.abs(v);
+  if (a === 0 || !Number.isFinite(a)) {
+    return 0;
+  }
+  let p = Math.pow(2, Math.min(1023, Math.floor(Math.log2(a))));
+  if (p > a) {
+    p *= 0.5;
+  } else if (p * 2 <= a) {
+    p *= 2;
+  }
+  const u = p * Number.EPSILON;
+  return u > 0 ? u : Number.MIN_VALUE;
 }
 
-function isExactScaledInteger(av, factor, converted) {
-  if (!Number.isSafeInteger(converted)) {
-    return false;
-  }
-  if (Number.isSafeInteger(av) && Number.isInteger(factor)) {
+function halfUlpOf(v) {
+  const h = ulpOf(v) * 0.5;
+  return h + h * 16 * Number.EPSILON;
+}
+
+// Exact safe integer, or finite value whose fractional part leaves >= 8 zero guard bits above ulp(v)
+// so IEEE-754 rounded non-dyadic decimals are never misclassified as exact inputs.
+function isExactInputValue(v) {
+  if (Number.isSafeInteger(v)) {
     return true;
   }
-  if (
-    !(Math.abs(av) <= 4294967296 && Number.isInteger(av * 1024) && Number.isSafeInteger(factor))
-  ) {
+  const intPart = Math.trunc(v);
+  if (!Number.isSafeInteger(intPart)) {
     return false;
   }
-  const fracNum = (av - Math.trunc(av)) * 1024;
-  return (fracNum * (factor % 1024)) % 1024 === 0;
+  const frac = v - intPart;
+  const step = Math.max(1 / 1024, ulpOf(v) * 256);
+  return step < 1 && Number.isInteger(frac / step);
+}
+
+// Exact IEEE-754 binary64 product test via Veltkamp-Dekker TwoProduct:
+// returns true iff av * factor === converted in exact real arithmetic with safe-integer converted.
+function isExactScaledInteger(av, factor, converted) {
+  if (!Number.isSafeInteger(converted) || !Number.isFinite(factor) || factor <= 0) {
+    return false;
+  }
+  if (Number.isSafeInteger(av) && Number.isSafeInteger(factor)) {
+    return true;
+  }
+  const aa = Math.abs(av);
+  if (aa === 0) {
+    return converted === 0;
+  }
+  if (converted === 0) {
+    return false;
+  }
+  if (!(aa < 1e290 && factor < 1e290 && aa > 1e-290 && factor > 1e-290)) {
+    return false;
+  }
+  const ca = DEKKER_SPLIT * av;
+  const aHi = ca - (ca - av);
+  const aLo = av - aHi;
+  const cf = DEKKER_SPLIT * factor;
+  const fHi = cf - (cf - factor);
+  const fLo = factor - fHi;
+  return aHi * fHi - converted + aHi * fLo + aLo * fHi + aLo * fLo === 0;
+}
+
+// Exact product test covering both exact IEEE-754 binary64 products (integers & dyadics like 365.25)
+// and exact rational integer multiples in accurateMatrix (e.g. 400y * 365.2425 = 146097d).
+function isExactMatrixProduct(isAccurate, hiIdx, loIdx, av, factor, converted) {
+  if (isExactScaledInteger(av, factor, converted)) {
+    return true;
+  }
+  if (isAccurate && Number.isSafeInteger(converted)) {
+    const slot = hiIdx * 9 + loIdx;
+    const den = ACCURATE_RAT_DEN[slot];
+    if (den > 1) {
+      const num = ACCURATE_RAT_NUM[slot];
+      if (Number.isSafeInteger(av)) {
+        return av % den === 0 && (av / den) * num === converted;
+      }
+      if (num % 2 === 0 && Number.isSafeInteger(av * 2)) {
+        const av2 = av * 2;
+        return av2 % den === 0 && (av2 / den) * (num / 2) === converted;
+      }
+    }
+  }
+  return false;
 }
 
 function snapFloatingPointWithScale(val, scale) {
@@ -876,15 +974,19 @@ export default class Duration {
     }
 
     const matrix = this.matrix;
+    const isAccurate = matrix === accurateMatrix;
     const built = {};
     const accumulated = this.toObject();
     const lastUnit = targetUnits[targetUnits.length - 1];
+    const lastOrderIdx = orderedUnits.indexOf(lastUnit);
 
     // Pass 1: Build up the target units largest to smallest.
     let prevUnit;
+    let prevOrderIdx = -1;
     let lastUnitTotal = 0;
     let lastUnitTotalErrScale = 0;
     let ownFracErrScale = 0;
+    let inputRepErr = 0;
     let convertedAbsInLastUnit = 0;
     let lastUnitTouchedByConversion = false;
     const touchedByConversion = Object.create(null);
@@ -898,8 +1000,14 @@ export default class Duration {
           const nextTotal = lastUnitTotal * factor;
           if (
             lastUnitTotalErrScale === 0 &&
-            Number.isInteger(factor) &&
-            Number.isSafeInteger(nextTotal)
+            isExactMatrixProduct(
+              isAccurate,
+              prevOrderIdx,
+              kOrderIdx,
+              lastUnitTotal,
+              factor,
+              nextTotal
+            )
           ) {
             lastUnitTotal = nextTotal;
           } else {
@@ -910,10 +1018,12 @@ export default class Duration {
             lastUnitTotal = nextTotal;
           }
           ownFracErrScale *= factor;
+          inputRepErr *= factor;
           convertedAbsInLastUnit *= factor;
         }
       }
       prevUnit = k;
+      prevOrderIdx = kOrderIdx;
 
       let own = 0;
       let didConvert = false;
@@ -922,7 +1032,7 @@ export default class Duration {
         if (av === 0) continue;
         if (ak === k) {
           if (Number.isFinite(av) && !isExactInputValue(av)) {
-            ownFracErrScale += Math.abs(av);
+            inputRepErr += halfUlpOf(av);
           }
           const nextOwn = own + av;
           if (Number.isFinite(nextOwn) && twoSumInexact(own, av, nextOwn)) {
@@ -932,43 +1042,48 @@ export default class Duration {
           if (touchedByConversion[k]) {
             didConvert = true;
           }
-        } else if (kOrderIdx > orderedUnits.indexOf(ak)) {
-          const factor = matrix[ak] && matrix[ak][k];
-          if (isValidConversionFactor(factor) && Number.isFinite(av)) {
-            const converted = factor * av;
-            const nextOwn = own + converted;
-            if (Number.isFinite(nextOwn) && twoSumInexact(own, converted, nextOwn)) {
-              ownFracErrScale += Math.abs(own) + Math.abs(converted);
-            }
-            own = nextOwn;
-            accumulated[ak] = 0;
-            didConvert = true;
-            if (!isExactScaledInteger(av, factor, converted)) {
-              convertedAbsInLastUnit += Math.abs(converted);
-            }
-          }
         } else {
-          const conv = matrix[k] && matrix[k][ak];
-          if (isValidConversionFactor(conv) && Number.isFinite(av)) {
-            const toConvert = Math.trunc(av / conv);
-            if (
-              toConvert !== 0 &&
-              Number.isFinite(toConvert) &&
-              Number.isFinite(toConvert * conv)
-            ) {
-              const sub = toConvert * conv;
-              accumulated[ak] -= sub;
-              const nextOwn = own + toConvert;
-              if (Number.isFinite(nextOwn) && twoSumInexact(own, toConvert, nextOwn)) {
-                ownFracErrScale += Math.abs(own) + Math.abs(toConvert);
+          const akOrderIdx = orderedUnits.indexOf(ak);
+          if (kOrderIdx > akOrderIdx) {
+            const factor = matrix[ak] && matrix[ak][k];
+            if (isValidConversionFactor(factor) && Number.isFinite(av)) {
+              const converted = factor * av;
+              const nextOwn = own + converted;
+              if (Number.isFinite(nextOwn) && twoSumInexact(own, converted, nextOwn)) {
+                ownFracErrScale += Math.abs(own) + Math.abs(converted);
               }
               own = nextOwn;
+              accumulated[ak] = 0;
               didConvert = true;
-              if (!(Number.isInteger(conv) && Number.isSafeInteger(sub))) {
-                convertedAbsInLastUnit += Math.abs(toConvert);
-                touchedByConversion[ak] = true;
-              } else if (!isExactInputValue(av)) {
-                ownFracErrScale += Math.abs(toConvert);
+              if (!isExactMatrixProduct(isAccurate, akOrderIdx, kOrderIdx, av, factor, converted)) {
+                convertedAbsInLastUnit += Math.abs(converted);
+              }
+            }
+          } else {
+            const conv = matrix[k] && matrix[k][ak];
+            if (isValidConversionFactor(conv) && Number.isFinite(av)) {
+              const toConvert = Math.trunc(av / conv);
+              if (
+                toConvert !== 0 &&
+                Number.isFinite(toConvert) &&
+                Number.isFinite(toConvert * conv)
+              ) {
+                const sub = toConvert * conv;
+                accumulated[ak] -= sub;
+                const nextOwn = own + toConvert;
+                if (Number.isFinite(nextOwn) && twoSumInexact(own, toConvert, nextOwn)) {
+                  ownFracErrScale += Math.abs(own) + Math.abs(toConvert);
+                }
+                own = nextOwn;
+                didConvert = true;
+                if (
+                  !isExactMatrixProduct(isAccurate, kOrderIdx, akOrderIdx, toConvert, conv, sub)
+                ) {
+                  convertedAbsInLastUnit += Math.abs(toConvert);
+                  touchedByConversion[ak] = true;
+                } else if (!isExactInputValue(av)) {
+                  inputRepErr += halfUlpOf(av) / conv;
+                }
               }
             }
           }
@@ -1054,12 +1169,11 @@ export default class Duration {
     }
 
     // Exact-zero cancellation check: only apply fuzzy tolerance on inexact/floating-point error scale
-    const zeroErrorScale = Math.max(lastUnitTotalErrScale, convertedAbsInLastUnit, ownFracErrScale);
+    const arithErrScale = Math.max(lastUnitTotalErrScale, convertedAbsInLastUnit, ownFracErrScale);
+    const zeroErrTol = 4 * Number.EPSILON * arithErrScale + inputRepErr;
     const isZeroTotal =
       lastUnitTotal === 0 ||
-      (Number.isFinite(zeroErrorScale) &&
-        zeroErrorScale > 0 &&
-        Math.abs(lastUnitTotal) <= 4 * Number.EPSILON * zeroErrorScale);
+      (Number.isFinite(zeroErrTol) && zeroErrTol > 0 && Math.abs(lastUnitTotal) <= zeroErrTol);
 
     if (isZeroTotal) {
       for (let p = 0; p < targetUnits.length; p++) {
@@ -1084,7 +1198,16 @@ export default class Duration {
           if (Number.isFinite(toBorrow) && Number.isFinite(borrowed)) {
             built[higherUnit] += toBorrow;
             built[unit] -= borrowed;
-            if (!(Number.isInteger(conv) && Number.isSafeInteger(borrowed))) {
+            if (
+              !isExactMatrixProduct(
+                isAccurate,
+                orderedUnits.indexOf(higherUnit),
+                orderedUnits.indexOf(unit),
+                toBorrow,
+                conv,
+                borrowed
+              )
+            ) {
               if (unit === lastUnit) {
                 lastUnitTouchedByConversion = true;
                 convertedAbsInLastUnit += Math.abs(borrowed);
@@ -1117,10 +1240,13 @@ export default class Duration {
             built[smallerUnit] += pushed;
             built[unit] = 0;
             if (
-              !(
-                Number.isInteger(unitValue) &&
-                Number.isInteger(conv) &&
-                Number.isSafeInteger(pushed)
+              !isExactMatrixProduct(
+                isAccurate,
+                orderedUnits.indexOf(unit),
+                orderedUnits.indexOf(smallerUnit),
+                unitValue,
+                conv,
+                pushed
               )
             ) {
               if (smallerUnit === lastUnit) {
@@ -1198,7 +1324,16 @@ export default class Duration {
             if (nextAv !== av) {
               built[unit] += toConvert;
               built[ak] = Math.sign(nextAv) === -overallSign ? 0 : nextAv;
-              if (!(Number.isInteger(conv) && Number.isSafeInteger(sub))) {
+              if (
+                !isExactMatrixProduct(
+                  isAccurate,
+                  orderedUnits.indexOf(unit),
+                  orderedUnits.indexOf(ak),
+                  toConvert,
+                  conv,
+                  sub
+                )
+              ) {
                 if (ak === lastUnit) {
                   lastUnitTouchedByConversion = true;
                   convertedAbsInLastUnit += Math.abs(sub);
@@ -1234,7 +1369,16 @@ export default class Duration {
             break;
           }
           const qInLast = qVal * qToLast;
-          if (!Number.isInteger(qToLast) || !Number.isSafeInteger(qInLast)) {
+          if (
+            !isExactMatrixProduct(
+              isAccurate,
+              orderedUnits.indexOf(qUnit),
+              lastOrderIdx,
+              qVal,
+              qToLast,
+              qInLast
+            )
+          ) {
             exactTail = false;
           }
           tailInt += qInLast;
@@ -1268,7 +1412,17 @@ export default class Duration {
             built[targetUnits[q]] = 0;
           }
           built[lastUnit] = rem;
-          if (!exactTail || !Number.isSafeInteger(carryMag * unitInLast)) {
+          if (
+            !exactTail ||
+            !isExactMatrixProduct(
+              isAccurate,
+              orderedUnits.indexOf(unit),
+              lastOrderIdx,
+              carryMag,
+              unitInLast,
+              carryMag * unitInLast
+            )
+          ) {
             lastUnitTouchedByConversion = true;
             convertedAbsInLastUnit += carryMag * unitInLast;
           }

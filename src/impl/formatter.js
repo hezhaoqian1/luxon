@@ -82,6 +82,11 @@ function hasDifferentFormatOffset(interval, explicitTimeZone) {
   if (interval.start.zone.isUniversal) {
     return false;
   }
+  if (interval.start.zone.type === "system") {
+    return (
+      interval.start.zone.offset(interval.start.ts) !== interval.start.zone.offset(interval.end.ts)
+    );
+  }
   const endOffset = interval.start.zone.equals(interval.end.zone)
     ? interval.end.offset
     : interval.start.zone.offset(interval.end.ts);

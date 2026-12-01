@@ -1,6 +1,11 @@
 /* global test expect describe */
 
+import { execFileSync } from "child_process";
+import path from "path";
+import { pathToFileURL } from "url";
 import { DateTime, Interval, Zone } from "../../src/luxon";
+
+const LUXON_ENTRY_URL = pathToFileURL(path.resolve(__dirname, "../../src/luxon.js")).href;
 
 describe("Interval#toLocaleString across DST transitions", () => {
   test("does not collapse non-empty same-wall-clock DST fall-back intervals with time formats", () => {
@@ -167,5 +172,55 @@ describe("Interval#toLocaleString across DST transitions", () => {
       DateTime.fromMillis(Date.UTC(2024, 10, 3, 6, 30, 0), { zone: cz, locale: "en-US" })
     );
     expect(() => customIv.toLocaleString(DateTime.DATETIME_FULL)).not.toThrow();
+  });
+
+  test("evaluates live SystemZone offsets after dynamic process.env.TZ changes", () => {
+    const script = `
+import assert from "assert";
+const { DateTime, Interval } = await import(${JSON.stringify(LUXON_ENTRY_URL)});
+const norm = (s) => s.replace(/[\\u202F\\u00A0\\u2009]/g, " ");
+
+// 1. Created under TZ=UTC (both offsets 0), formatted after switching to America/New_York fall-back fold
+process.env.TZ = "UTC";
+const nyIv = Interval.fromDateTimes(
+  DateTime.fromMillis(Date.UTC(2024, 10, 3, 5, 30, 0), { zone: "system", locale: "en-US" }),
+  DateTime.fromMillis(Date.UTC(2024, 10, 3, 6, 30, 0), { zone: "system", locale: "en-US" })
+);
+process.env.TZ = "America/New_York";
+assert.strictEqual(
+  norm(nyIv.toLocaleString(DateTime.DATETIME_FULL)),
+  "November 3, 2024 at 1:30 AM EDT – November 3, 2024 at 1:30 AM EST"
+);
+assert.strictEqual(norm(nyIv.toLocaleString(DateTime.TIME_SIMPLE)), "1:30 AM – 1:30 AM");
+
+// 2. Created under TZ=UTC, formatted after switching to Southern Hemisphere Australia/Sydney fall-back fold
+process.env.TZ = "UTC";
+const sydIv = Interval.fromDateTimes(
+  DateTime.fromMillis(Date.UTC(2024, 3, 6, 15, 30, 0), { zone: "system", locale: "en-US" }),
+  DateTime.fromMillis(Date.UTC(2024, 3, 6, 16, 30, 0), { zone: "system", locale: "en-US" })
+);
+process.env.TZ = "Australia/Sydney";
+const sydFull = norm(sydIv.toLocaleString(DateTime.DATETIME_FULL));
+assert.strictEqual(sydFull.includes("GMT+11"), true, sydFull);
+assert.strictEqual(sydFull.includes("GMT+10"), true, sydFull);
+assert.strictEqual(norm(sydIv.toLocaleString(DateTime.TIME_SIMPLE)), "2:30 AM – 2:30 AM");
+
+// 3. Created under TZ=America/New_York fall-back (distinct cached offsets), formatted after switching to TZ=UTC
+process.env.TZ = "America/New_York";
+const revIv = Interval.fromDateTimes(
+  DateTime.fromMillis(Date.UTC(2024, 10, 3, 5, 30, 0), { zone: "system", locale: "en-US" }),
+  DateTime.fromMillis(Date.UTC(2024, 10, 3, 6, 30, 0), { zone: "system", locale: "en-US" })
+);
+process.env.TZ = "UTC";
+assert.strictEqual(
+  norm(revIv.toLocaleString(DateTime.DATETIME_FULL)),
+  "November 3, 2024, 5:30 – 6:30 AM UTC"
+);
+`;
+    execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+      stdio: "pipe",
+      encoding: "utf8",
+      env: { ...process.env, TZ: "UTC" },
+    });
   });
 });

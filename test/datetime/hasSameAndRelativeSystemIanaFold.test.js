@@ -387,30 +387,30 @@ describe("DateTime#hasSame and DateTime#toRelativeCalendar across equivalent Sys
             const sysPre = DateTime.fromMillis(Date.UTC(1883, 10, 18, 16, 58, 0), { zone: "local", locale: "en-US" });
             const ianaPost = DateTime.fromMillis(Date.UTC(1883, 10, 18, 17, 2, 0), { zone: "America/New_York", locale: "en-US" });
             const ianaSame = DateTime.fromMillis(Date.UTC(1883, 10, 18, 16, 58, 0), { zone: "America/New_York", locale: "en-US" });
-            const sysEarlier = DateTime.fromMillis(Date.UTC(1883, 10, 18, 16, 56, 0), { zone: "local", locale: "en-US" });
+            const sysEarlier = DateTime.fromMillis(Date.UTC(1883, 10, 18, 16, 56, 30), { zone: "local", locale: "en-US" });
 
             for (const unit of ["hour", "minute", "second", "millisecond"]) {
               assert.strictEqual(sysPre.hasSame(ianaPost, unit), false);
               assert.strictEqual(ianaPost.hasSame(sysPre, unit), false);
             }
             assert.strictEqual(sysPre.hasSame(ianaPost, "day"), true);
-            assert.strictEqual(ianaPost.toRelativeCalendar({ base: sysPre, unit: "minutes" }), "in 4 minutes");
-            assert.strictEqual(sysPre.toRelativeCalendar({ base: ianaPost, unit: "minutes" }), "4 minutes ago");
+            assert.strictEqual(ianaPost.toRelativeCalendar({ base: sysPre, unit: "minutes" }), "in 5 minutes");
+            assert.strictEqual(sysPre.toRelativeCalendar({ base: ianaPost, unit: "minutes" }), "5 minutes ago");
             assert.strictEqual(ianaPost.toRelativeCalendar({ base: sysPre, unit: "hours" }), "in 1 hour");
             assert.strictEqual(sysPre.toRelativeCalendar({ base: ianaPost, unit: "hours" }), "1 hour ago");
             assert.strictEqual(Interval.fromDateTimes(sysPre, ianaPost).hasSame("hour"), false);
             assert.strictEqual(Interval.fromDateTimes(sysPre, ianaPost).hasSame("minute"), false);
             assert.strictEqual(Interval.fromDateTimes(sysPre, ianaPost).hasSame("day"), true);
 
-            // Same-regime LMT (no transition between instants) must stay true for hour despite sub-minute truncation
+            // Same-regime LMT (no transition between instants) must stay true across hour/minute
             assert.strictEqual(sysPre.hasSame(ianaSame, "hour"), true);
             assert.strictEqual(ianaSame.hasSame(sysPre, "hour"), true);
             assert.strictEqual(sysEarlier.hasSame(ianaSame, "hour"), true);
             assert.strictEqual(ianaSame.hasSame(sysEarlier, "hour"), true);
 
-            // Stale dt.o must not match via sameEffectiveZone
+            // Stale dt.o must not match via sameEffectiveZone (falls back to wall-clock hour 12 === 12)
             const staleSys = Object.assign(Object.create(Object.getPrototypeOf(sysPre)), sysPre, { o: -297 });
-            assert.strictEqual(staleSys.hasSame(ianaPost, "minute"), true);
+            assert.strictEqual(staleSys.hasSame(ianaPost, "hour"), true);
           `
           )
         ).not.toThrow();

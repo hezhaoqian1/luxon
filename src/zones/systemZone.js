@@ -1,4 +1,4 @@
-import { formatOffset, parseZoneInfo } from "../impl/util.js";
+import { daysFromCivil, formatOffset, parseZoneInfo } from "../impl/util.js";
 import { registerBuiltinSystemZone } from "../impl/subdayCount.js";
 import Zone from "../zone.js";
 
@@ -51,7 +51,21 @@ export default class SystemZone extends Zone {
 
   /** @override **/
   offset(ts) {
-    return -new Date(ts).getTimezoneOffset();
+    const d = new Date(ts);
+    const t = d.getTime();
+    if (Number.isNaN(t)) {
+      return NaN;
+    }
+    if (d.getSeconds() === d.getUTCSeconds() && d.getMilliseconds() === d.getUTCMilliseconds()) {
+      const offset = -d.getTimezoneOffset();
+      return offset === 0 ? 0 : offset;
+    }
+    const localMs =
+      daysFromCivil(d.getFullYear(), d.getMonth() + 1, d.getDate()) * 86400000 +
+      ((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 +
+      d.getMilliseconds();
+    const offset = (localMs - t) / 60000;
+    return offset === 0 ? 0 : offset;
   }
 
   /** @override **/

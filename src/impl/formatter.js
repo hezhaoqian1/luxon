@@ -1,6 +1,92 @@
 import * as English from "./english.js";
 import * as Formats from "./formats.js";
 import { padStart } from "./util.js";
+import IANAZone from "../zones/IANAZone.js";
+
+const RANGE_SEP_SAMPLE_START = new Date(Date.UTC(2024, 5, 15, 10, 30, 0));
+const RANGE_SEP_SAMPLE_END = new Date(Date.UTC(2025, 6, 16, 14, 45, 0));
+const MAX_RANGE_SEP_CACHE_SIZE = 128;
+const rangeSeparatorCache = new Map();
+
+function getLocaleRangeSeparator(locale) {
+  let sep = rangeSeparatorCache.get(locale);
+  if (sep !== undefined) {
+    return sep;
+  }
+  sep = " \u2013 ";
+  try {
+    const dtf = new Intl.DateTimeFormat(locale, {
+      dateStyle: "short",
+      timeStyle: "short",
+      timeZone: "UTC",
+    });
+    const s1 = dtf.format(RANGE_SEP_SAMPLE_START);
+    const s2 = dtf.format(RANGE_SEP_SAMPLE_END);
+    const full = dtf.formatRange(RANGE_SEP_SAMPLE_START, RANGE_SEP_SAMPLE_END);
+    if (full.startsWith(s1) && full.endsWith(s2) && full.length > s1.length + s2.length) {
+      sep = full.slice(s1.length, full.length - s2.length);
+    } else if (typeof dtf.formatRangeToParts === "function") {
+      const parts = dtf.formatRangeToParts(RANGE_SEP_SAMPLE_START, RANGE_SEP_SAMPLE_END);
+      let lastStart = -1;
+      let firstEnd = -1;
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i].source === "startRange") {
+          lastStart = i;
+        } else if (parts[i].source === "endRange" && firstEnd === -1) {
+          firstEnd = i;
+        }
+      }
+      if (lastStart !== -1 && firstEnd > lastStart) {
+        let extracted = "";
+        for (let i = lastStart + 1; i < firstEnd; i++) {
+          if (parts[i].source === "shared") {
+            extracted += parts[i].value;
+          }
+        }
+        if (extracted) {
+          sep = extracted;
+        }
+      }
+    }
+  } catch (e) {
+    sep = " \u2013 ";
+  }
+  if (rangeSeparatorCache.size >= MAX_RANGE_SEP_CACHE_SIZE) {
+    rangeSeparatorCache.clear();
+  }
+  rangeSeparatorCache.set(locale, sep);
+  return sep;
+}
+
+function extractTimeZoneNamePart(dtf, date) {
+  if (typeof dtf.formatToParts !== "function") {
+    return null;
+  }
+  const parts = dtf.formatToParts(date);
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].type === "timeZoneName") {
+      return parts[i].value;
+    }
+  }
+  return null;
+}
+
+function hasDifferentFormatOffset(interval, explicitTimeZone) {
+  if (explicitTimeZone) {
+    const iana = IANAZone.create(explicitTimeZone);
+    if (!iana.isValid) {
+      return false;
+    }
+    return iana.offset(interval.start.ts) !== iana.offset(interval.end.ts);
+  }
+  if (interval.start.zone.isUniversal) {
+    return false;
+  }
+  const endOffset = interval.start.zone.equals(interval.end.zone)
+    ? interval.end.offset
+    : interval.start.zone.offset(interval.end.ts);
+  return interval.start.offset !== endOffset;
+}
 
 function stringifyTokens(splits, tokenToString) {
   let s = "";
@@ -119,7 +205,45 @@ export default class Formatter {
 
   formatInterval(interval, opts) {
     const df = this.dtFormatter(interval.start, opts);
-    return df.dtf.formatRange(interval.start.toJSDate(), interval.end.toJSDate());
+    const startDate = interval.start.toJSDate();
+    const endDate = interval.end.toJSDate();
+    const explicitTimeZone = (opts && opts.timeZone) || (this.opts && this.opts.timeZone);
+    if (
+      !interval.isEmpty() &&
+      !df.originalZone &&
+      typeof df.dtf.formatRangeToParts === "function" &&
+      hasDifferentFormatOffset(interval, explicitTimeZone)
+    ) {
+      const parts = df.dtf.formatRangeToParts(startDate, endDate);
+      const hasEndRange = parts.some((p) => p.source === "endRange");
+      const hasSharedTz = parts.some((p) => p.type === "timeZoneName" && p.source === "shared");
+      let needsSplit = false;
+      if (!hasEndRange) {
+        const resolved = df.dtf.resolvedOptions();
+        if (
+          resolved.hour ||
+          resolved.minute ||
+          resolved.second ||
+          resolved.fractionalSecondDigits ||
+          resolved.timeStyle
+        ) {
+          needsSplit = true;
+        }
+      }
+      if (!needsSplit && hasSharedTz) {
+        const startTz = extractTimeZoneNamePart(df.dtf, startDate);
+        const endTz = extractTimeZoneNamePart(df.dtf, endDate);
+        if (startTz !== null && endTz !== null && startTz !== endTz) {
+          needsSplit = true;
+        }
+      }
+      if (needsSplit) {
+        const sep = getLocaleRangeSeparator(df.dtf.resolvedOptions().locale);
+        return `${df.dtf.format(startDate)}${sep}${df.dtf.format(endDate)}`;
+      }
+      return parts.map((p) => p.value).join("");
+    }
+    return df.dtf.formatRange(startDate, endDate);
   }
 
   resolvedOptions(dt, opts) {

@@ -105,6 +105,117 @@ function stringifyTokens(splits, tokenToString) {
   return s;
 }
 
+const DURATION_ROUNDING_OPTS = [
+  "minimumFractionDigits",
+  "maximumFractionDigits",
+  "minimumSignificantDigits",
+  "maximumSignificantDigits",
+  "roundingIncrement",
+  "roundingMode",
+  "roundingPriority",
+];
+
+const roundingINFCache = new Map();
+
+function roundDurationUnit(val, opts) {
+  const nfOpts = { useGrouping: false };
+  let cacheable = true;
+  let cacheKey = "";
+  for (let i = 0; i < DURATION_ROUNDING_OPTS.length; i++) {
+    const key = DURATION_ROUNDING_OPTS[i];
+    const v = opts[key];
+    if (v !== undefined) {
+      nfOpts[key] = v;
+      if (cacheable) {
+        if (typeof v === "string") {
+          cacheKey += `${i}:s:${v.length}:${v};`;
+        } else if (typeof v === "number" && Number.isFinite(v)) {
+          cacheKey += `${i}:n:${v};`;
+        } else {
+          cacheable = false;
+        }
+      }
+    }
+  }
+  let nf;
+  if (cacheable) {
+    nf = roundingINFCache.get(cacheKey);
+    if (nf === undefined) {
+      nf = new Intl.NumberFormat("en-US", nfOpts);
+      if (roundingINFCache.size >= 100) {
+        roundingINFCache.clear();
+      }
+      roundingINFCache.set(cacheKey, nf);
+    }
+  } else {
+    nf = new Intl.NumberFormat("en-US", nfOpts);
+  }
+  return Number(nf.format(val));
+}
+
+function hasDurationRoundingOpts(opts) {
+  for (let i = 0; i < DURATION_ROUNDING_OPTS.length; i++) {
+    if (opts[DURATION_ROUNDING_OPTS[i]] !== undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function carryRoundedDuration(collapsed, opts, invertLargest) {
+  if (opts.forceSimple) {
+    return collapsed;
+  }
+  const units = Object.keys(collapsed.values);
+  if (units.length <= 1) {
+    return collapsed;
+  }
+  const hasRoundingOpts = hasDurationRoundingOpts(opts);
+  const checkIntermediate =
+    opts.maximumSignificantDigits !== undefined || opts.roundingIncrement !== undefined;
+  const minIdx = checkIntermediate ? 1 : units.length - 1;
+  const inversionFactor = collapsed < 0 ? invertLargest : 1;
+  let current = collapsed;
+
+  for (let idx = units.length - 1; idx >= minIdx; idx--) {
+    const unit = units[idx];
+    const val = current.get(unit);
+    if (val === 0 || !Number.isFinite(val)) {
+      continue;
+    }
+    const rawDisplayVal = val * inversionFactor;
+    const displayVal = opts.floor ? Math.floor(rawDisplayVal) : rawDisplayVal;
+    const roundedDisplay =
+      opts.floor && !hasRoundingOpts ? displayVal : roundDurationUnit(displayVal, opts);
+    const roundedVal = roundedDisplay * inversionFactor;
+    if (!Number.isFinite(roundedVal) || Math.abs(roundedVal) <= Math.abs(val)) {
+      continue;
+    }
+    const candidate = current.set({ [unit]: roundedVal }).shiftTo(...units);
+    let changedIdx = -1;
+    for (let i = 0; i < idx; i++) {
+      if (!Object.is(candidate.get(units[i]), current.get(units[i]))) {
+        changedIdx = i;
+        break;
+      }
+    }
+    if (changedIdx === -1) {
+      continue;
+    }
+    const carriedVal = candidate.get(units[changedIdx]);
+    if (!Number.isFinite(carriedVal)) {
+      continue;
+    }
+    const carried = { [units[changedIdx]]: carriedVal };
+    for (let i = changedIdx + 1; i < units.length; i++) {
+      carried[units[i]] = 0;
+    }
+    current = current.set(carried);
+  }
+
+  return current;
+}
+
 const macroTokenToFormatOpts = {
   D: Formats.DATE_SHORT,
   DD: Formats.DATE_MED,
@@ -139,6 +250,7 @@ export default class Formatter {
 
   static resetCache() {
     rangeSeparatorCache.clear();
+    roundingINFCache.clear();
   }
 
   static parseFormat(fmt) {
@@ -575,7 +687,12 @@ export default class Formatter {
         (found, { literal, val }) => (literal ? found : found.concat(val)),
         []
       ),
-      collapsed = dur.shiftTo(...realTokens.map(tokenToField).filter((t) => t)),
+      fieldTokens = realTokens.map(tokenToField).filter((t) => t),
+      rawCollapsed = dur.shiftTo(...fieldTokens),
+      collapsed =
+        fieldTokens.length > 1
+          ? carryRoundedDuration(rawCollapsed, this.opts, invertLargest)
+          : rawCollapsed,
       durationInfo = {
         isNegativeDuration: collapsed < 0,
         // this relies on "collapsed" being based on "shiftTo", which builds up the object

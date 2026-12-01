@@ -954,14 +954,19 @@ export default class Locale {
 
   weekdays(length, format = false) {
     return listStuff(this, length, English.weekdays, () => {
-      const intl = format
-          ? { weekday: length, year: "numeric", month: "long", day: "numeric" }
-          : { weekday: length },
-        formatStr = format ? "format" : "standalone";
+      const formatStr = format ? "format" : "standalone";
       if (!this.weekdaysCache[formatStr][length]) {
-        this.weekdaysCache[formatStr][length] = mapWeekdays((dt) =>
-          this.extract(dt, intl, "weekday")
-        );
+        if (length === "numeric") {
+          const nf = this.numberFormatter();
+          this.weekdaysCache[formatStr][length] = [1, 2, 3, 4, 5, 6, 7].map((i) => nf.format(i));
+        } else {
+          const intl = format
+            ? { weekday: length, year: "numeric", month: "long", day: "numeric" }
+            : { weekday: length };
+          this.weekdaysCache[formatStr][length] = mapWeekdays((dt) =>
+            this.extract(dt, intl, "weekday")
+          );
+        }
       }
       return this.weekdaysCache[formatStr][length];
     });

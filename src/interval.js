@@ -700,15 +700,17 @@ export default class Interval {
   /**
    * Returns whether this Interval's start and end are both in the same unit of time
    * @param {string} unit - the unit of time to check sameness on
+   * @param {Object} [opts] - options
+   * @param {boolean} [opts.useLocaleWeeks=false] - If true, use weeks based on the locale, i.e. use the locale-dependent start of the week; this operation will always use the locale of the start DateTime
    * @return {boolean}
    */
-  hasSame(unit) {
+  hasSame(unit, opts) {
     if (!this.isValid) return false;
     const normalizedUnit = Duration.normalizeUnit(unit);
     // For an empty interval, compare the endpoints directly so that endpoints
     // in different zones (with differing local unit values) are respected.
     if (this.isEmpty()) {
-      return this.s.hasSame(this.e, normalizedUnit);
+      return this.s.hasSame(this.e, normalizedUnit, opts);
     }
     if (sameEffectiveZone(this.s, this.e)) {
       if (
@@ -718,9 +720,9 @@ export default class Interval {
       ) {
         return false;
       }
-      return this.count(normalizedUnit) === 1;
+      return this.count(normalizedUnit, opts) === 1;
     }
-    return plusNoThrow(this.e, -1).hasSame(this.s, normalizedUnit);
+    return this.s.hasSame(plusNoThrow(this.e, -1), normalizedUnit, opts);
   }
 
   /**

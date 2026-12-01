@@ -198,7 +198,7 @@ function parseLocaleString(localeStr) {
 }
 
 function hasUnicodeKey(localeStr, targetKey) {
-  if (!localeStr) {
+  if (typeof localeStr !== "string" || !localeStr) {
     return false;
   }
 
@@ -243,6 +243,18 @@ function hasUnicodeKey(localeStr, targetKey) {
   }
 
   return false;
+}
+
+export function extractUnicodeCalendar(localeStr) {
+  if (!hasUnicodeKey(localeStr, "ca")) {
+    return null;
+  }
+  try {
+    const [selectedStr, , parsedCalendar] = parseLocaleString(localeStr);
+    return hasUnicodeKey(selectedStr, "ca") ? parsedCalendar || null : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 function intlConfigString(localeStr, numberingSystem, outputCalendar) {
@@ -321,7 +333,88 @@ function intlConfigString(localeStr, numberingSystem, outputCalendar) {
   return [...subtags.slice(0, uIdx), "u", ...uSubtags, ...subtags.slice(uEnd)].join("-");
 }
 
-function mapMonths(f) {
+const CALENDAR_PROBE_START_TS = Date.UTC(2024, 0, 1, 12);
+const CALENDAR_PROBE_STEP_MS = 4 * 86400000;
+const CALENDAR_PROBE_MAX_STEPS = 200;
+
+const calendarMonthTSCache = new Map();
+function getCalendarMonthTimestamps(cal) {
+  let timestamps = calendarMonthTSCache.get(cal);
+  if (timestamps === undefined) {
+    let dtf;
+    try {
+      dtf = getCachedDTF(`en-US-u-ca-${cal}-nu-latn`, { month: "numeric", timeZone: "UTC" });
+    } catch (e) {
+      return null;
+    }
+    timestamps = [];
+    let started = false;
+    let lastMonth = null;
+    for (let step = 0; step < CALENDAR_PROBE_MAX_STEPS; step++) {
+      const ts = CALENDAR_PROBE_START_TS + step * CALENDAR_PROBE_STEP_MS;
+      const m = dtf.format(new Date(ts));
+      if (!/^\d+$/.test(m)) {
+        continue;
+      }
+      if (!started) {
+        if (m === "1") {
+          started = true;
+          lastMonth = m;
+          timestamps.push(ts);
+        }
+        continue;
+      }
+      if (m === lastMonth) {
+        continue;
+      }
+      if (m === "1") {
+        break;
+      }
+      lastMonth = m;
+      timestamps.push(ts);
+    }
+    if (timestamps.length === 0) {
+      return null;
+    }
+    if (calendarMonthTSCache.size >= MAX_INTL_CACHE_SIZE) {
+      calendarMonthTSCache.clear();
+    }
+    calendarMonthTSCache.set(cal, timestamps);
+  }
+  return timestamps;
+}
+
+function isGregorianAlignedCalendar(cal) {
+  return (
+    !cal ||
+    cal === "gregory" ||
+    cal === "iso8601" ||
+    cal === "buddhist" ||
+    cal === "japanese" ||
+    cal === "roc"
+  );
+}
+
+function resolveCalendarForMonths(outputCalendar, intl) {
+  const lowerCal = typeof outputCalendar === "string" ? outputCalendar.toLowerCase() : null;
+  if (lowerCal && isGregorianAlignedCalendar(lowerCal)) {
+    return lowerCal;
+  }
+  try {
+    return getCachedIntResolvedOptions(intl).calendar;
+  } catch (e) {
+    return null;
+  }
+}
+
+function mapMonths(f, calendar) {
+  const cal = typeof calendar === "string" ? calendar.toLowerCase() : null;
+  if (!isGregorianAlignedCalendar(cal)) {
+    const timestamps = getCalendarMonthTimestamps(cal);
+    if (timestamps) {
+      return timestamps.map((ts) => f(DateTime.fromMillis(ts, { zone: "utc" })));
+    }
+  }
   const ms = [];
   for (let i = 1; i <= 12; i++) {
     const dt = DateTime.utc(2009, i, 1);
@@ -700,6 +793,7 @@ export default class Locale {
     intlRelCache.clear();
     intlResolvedOptionsCache.clear();
     weekInfoCache.clear();
+    calendarMonthTSCache.clear();
   }
 
   static fromObject({ locale, numberingSystem, outputCalendar, weekSettings } = {}) {
@@ -851,7 +945,8 @@ export default class Locale {
         const mapper = !monthSpecialCase
           ? (dt) => this.extract(dt, intl, "month")
           : (dt) => this.dtFormatter(dt, intl).format();
-        this.monthsCache[formatStr][length] = mapMonths(mapper);
+        const calendar = resolveCalendarForMonths(this.outputCalendar, this.intl);
+        this.monthsCache[formatStr][length] = mapMonths(mapper, calendar);
       }
       return this.monthsCache[formatStr][length];
     });

@@ -1,5 +1,5 @@
 import Settings from "./settings.js";
-import Locale from "./impl/locale.js";
+import Locale, { extractUnicodeCalendar } from "./impl/locale.js";
 import IANAZone from "./zones/IANAZone.js";
 import { normalizeZone } from "./impl/zoneUtil.js";
 
@@ -216,9 +216,17 @@ export default class Info {
    */
   static months(
     length = "long",
-    { locale = null, numberingSystem = null, locObj = null, outputCalendar = "gregory" } = {}
+    { locale = null, numberingSystem = null, locObj = null, outputCalendar } = {}
   ) {
-    return (locObj || Locale.create(locale, numberingSystem, outputCalendar)).months(length);
+    if (locObj) {
+      return locObj.months(length);
+    }
+    const tagSource = locale || (!Settings.defaultOutputCalendar ? Settings.defaultLocale : null);
+    const resolvedCalendar =
+      outputCalendar !== undefined
+        ? outputCalendar
+        : extractUnicodeCalendar(tagSource) || "gregory";
+    return Locale.create(locale, numberingSystem, resolvedCalendar).months(length);
   }
 
   /**
@@ -236,9 +244,17 @@ export default class Info {
    */
   static monthsFormat(
     length = "long",
-    { locale = null, numberingSystem = null, locObj = null, outputCalendar = "gregory" } = {}
+    { locale = null, numberingSystem = null, locObj = null, outputCalendar } = {}
   ) {
-    return (locObj || Locale.create(locale, numberingSystem, outputCalendar)).months(length, true);
+    if (locObj) {
+      return locObj.months(length, true);
+    }
+    const tagSource = locale || (!Settings.defaultOutputCalendar ? Settings.defaultLocale : null);
+    const resolvedCalendar =
+      outputCalendar !== undefined
+        ? outputCalendar
+        : extractUnicodeCalendar(tagSource) || "gregory";
+    return Locale.create(locale, numberingSystem, resolvedCalendar).months(length, true);
   }
 
   /**

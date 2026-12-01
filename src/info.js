@@ -1,10 +1,25 @@
-import DateTime from "./datetime.js";
 import Settings from "./settings.js";
 import Locale from "./impl/locale.js";
 import IANAZone from "./zones/IANAZone.js";
 import { normalizeZone } from "./impl/zoneUtil.js";
 
-import { hasLocaleWeekInfo, hasRelative } from "./impl/util.js";
+import { hasLocaleWeekInfo, hasRelative, objToLocalTS } from "./impl/util.js";
+
+const MAX_DATE = 8640000000000000;
+const DAY_MS = 86400000;
+const SAFE_MAX_DATE = MAX_DATE - DAY_MS;
+
+function localNoonTS(year, month, day) {
+  return objToLocalTS({
+    year,
+    month,
+    day,
+    hour: 12,
+    minute: 0,
+    second: 0,
+    millisecond: 0,
+  });
+}
 
 /**
  * The Info class contains static methods for retrieving general time and date related data. For example, it has methods for finding out if a time zone has a DST, for listing the months in any supported locale, and for discovering which of Luxon features are available in the current environment.
@@ -16,9 +31,61 @@ export default class Info {
    * @return {boolean}
    */
   static hasDST(zone = Settings.defaultZone) {
-    const proto = DateTime.now().setZone(zone).set({ month: 12 });
+    const resolvedZone = normalizeZone(zone, Settings.defaultZone);
+    if (resolvedZone.isUniversal) {
+      return false;
+    }
+    if (resolvedZone.isValid === false) {
+      return true;
+    }
 
-    return !zone.isUniversal && proto.offset !== proto.set({ month: 6 }).offset;
+    const nowTs = Settings.now();
+    if (!Number.isFinite(nowTs) || Math.abs(nowTs) > MAX_DATE) {
+      return true;
+    }
+
+    let nowOffset = resolvedZone.offset(nowTs);
+    if (!Number.isFinite(nowOffset)) {
+      if (nowTs > SAFE_MAX_DATE) {
+        nowOffset = resolvedZone.offset(nowTs - DAY_MS);
+      } else if (nowTs < -SAFE_MAX_DATE) {
+        nowOffset = resolvedZone.offset(nowTs + DAY_MS);
+      }
+    }
+    if (!Number.isFinite(nowOffset)) {
+      return true;
+    }
+
+    const approxOffsetMs = Math.round(nowOffset * 60000);
+    const localNowTs = nowTs + approxOffsetMs;
+    const year = new Date(Math.abs(localNowTs) <= MAX_DATE ? localNowTs : nowTs).getUTCFullYear();
+    if (!Number.isFinite(year)) {
+      return true;
+    }
+
+    const baseOffset = nowOffset;
+    const differsAt = (month, day) => {
+      const sampleTs = localNoonTS(year, month, day) - approxOffsetMs;
+      if (!(Math.abs(sampleTs) <= SAFE_MAX_DATE)) {
+        return false;
+      }
+      return resolvedZone.offset(sampleTs) !== baseOffset;
+    };
+
+    if (differsAt(1, 1) || differsAt(7, 1)) {
+      return true;
+    }
+
+    for (let month = 1; month <= 12; month++) {
+      if (month !== 1 && month !== 7 && differsAt(month, 1)) {
+        return true;
+      }
+      if (differsAt(month, 15)) {
+        return true;
+      }
+    }
+
+    return differsAt(12, 31);
   }
 
   /**

@@ -4,7 +4,8 @@ import Zone from "../zone.js";
 
 const dtfCache = new Map();
 function makeDTF(zoneName) {
-  let dtf = dtfCache.get(zoneName);
+  const cacheKey = typeof zoneName === "string" ? zoneName.toLowerCase() : zoneName;
+  let dtf = dtfCache.get(cacheKey);
   if (dtf === undefined) {
     dtf = new Intl.DateTimeFormat("en-US", {
       hour12: false,
@@ -17,7 +18,7 @@ function makeDTF(zoneName) {
       second: "2-digit",
       era: "short",
     });
-    dtfCache.set(zoneName, dtf);
+    dtfCache.set(cacheKey, dtf);
   }
   return dtf;
 }
@@ -68,7 +69,16 @@ export default class IANAZone extends Zone {
   static create(name) {
     let zone = ianaZoneCache.get(name);
     if (zone === undefined) {
-      ianaZoneCache.set(name, (zone = new IANAZone(name)));
+      zone = new IANAZone(name);
+      if (zone.valid && zone.zoneName !== name) {
+        const canonical = ianaZoneCache.get(zone.zoneName);
+        if (canonical !== undefined) {
+          zone = canonical;
+        } else {
+          ianaZoneCache.set(zone.zoneName, zone);
+        }
+      }
+      ianaZoneCache.set(name, zone);
     }
     return zone;
   }
@@ -241,7 +251,19 @@ export default class IANAZone extends Zone {
    * @return {boolean}
    */
   equals(otherZone) {
-    return otherZone.type === "iana" && otherZone.name === this.name;
+    if (otherZone.type !== "iana") {
+      return false;
+    }
+    if (otherZone.name === this.name) {
+      return true;
+    }
+    return (
+      this.valid &&
+      otherZone.isValid &&
+      typeof this.name === "string" &&
+      typeof otherZone.name === "string" &&
+      otherZone.name.toLowerCase() === this.name.toLowerCase()
+    );
   }
 
   /**

@@ -12,30 +12,57 @@ function intUnit(regex, post = (i) => i) {
   return { regex, deser: ([s]) => post(parseDigits(s)) };
 }
 
-function fixListRegex(s) {
-  return s
+function isTurkicLocale(locale) {
+  if (!locale) {
+    return false;
+  }
+  const lower = locale.toLowerCase();
+  return lower === "tr" || lower.startsWith("tr-") || lower === "az" || lower.startsWith("az-");
+}
+
+function fixListRegex(s, turkicCase = false) {
+  let re = s
     .replace(/\./g, "\\.?") // make dots optional and also make them literal
     .replace(/\s/g, "\\s"); // make all whitespace literals into any-whitespace-here markers
+  if (turkicCase) {
+    re = re.replace(/[i\u0130\u0131I]/g, (ch) =>
+      ch === "i" || ch === "\u0130" ? "[i\u0130]" : "[I\u0131]"
+    );
+  }
+  return re;
 }
 
-function stripInsensitivities(s) {
-  return s
+function stripInsensitivities(s, turkicCase = false) {
+  const cleaned = s
     .replace(/\./g, "") // ignore dots that were made optional
-    .replace(/\s/g, " ") // replace other whitespace with simple spaces
-    .toLowerCase();
+    .replace(/\s/g, " "); // replace other whitespace with simple spaces
+  return turkicCase ? cleaned.toLocaleLowerCase("tr") : cleaned.toLowerCase();
 }
 
-function oneOf(strings, startIndex) {
+function oneOf(strings, startIndex, loc) {
   if (strings === null) {
     return null;
   } else {
-    const stripped = strings.map(stripInsensitivities);
+    const turkicCase = isTurkicLocale(loc && loc.locale);
+    const strippedDefault = strings.map((s) => stripInsensitivities(s, false));
+    const strippedLoc = turkicCase ? strings.map((s) => stripInsensitivities(s, true)) : null;
+    const lenSource = strippedLoc || strippedDefault;
     const sorted = strings
-      .map((s, idx) => ({ raw: s, strippedLen: stripped[idx].length }))
+      .map((s, idx) => ({ raw: s, strippedLen: lenSource[idx].length }))
       .sort((a, b) => b.strippedLen - a.strippedLen || b.raw.length - a.raw.length);
     return {
-      regex: RegExp(sorted.map((item) => fixListRegex(item.raw)).join("|")),
-      deser: ([s]) => stripped.indexOf(stripInsensitivities(s)) + startIndex,
+      regex: RegExp(sorted.map((item) => fixListRegex(item.raw, turkicCase)).join("|")),
+      deser: ([s]) => {
+        if (strippedLoc) {
+          const idxLoc = strippedLoc.indexOf(stripInsensitivities(s, true));
+          if (idxLoc !== -1) {
+            return idxLoc + startIndex;
+          }
+        }
+        const idx = strippedDefault.indexOf(stripInsensitivities(s, false));
+        return idx === -1 ? NaN : idx + startIndex;
+      },
+      rejectNaN: true,
     };
   }
 }
@@ -132,9 +159,9 @@ function unitForToken(token, loc) {
       switch (t.val) {
         // era
         case "G":
-          return oneOf(loc.eras("short"), 0);
+          return oneOf(loc.eras("short"), 0, loc);
         case "GG":
-          return oneOf(loc.eras("long"), 0);
+          return oneOf(loc.eras("long"), 0, loc);
         // years
         case "y":
           return intUnit(oneToSix);
@@ -152,17 +179,17 @@ function unitForToken(token, loc) {
         case "MM":
           return intUnit(two);
         case "MMM":
-          return oneOf(loc.months("short", true), 1);
+          return oneOf(loc.months("short", true), 1, loc);
         case "MMMM":
-          return oneOf(loc.months("long", true), 1);
+          return oneOf(loc.months("long", true), 1, loc);
         case "L":
           return intUnit(oneOrTwo);
         case "LL":
           return intUnit(two);
         case "LLL":
-          return oneOf(loc.months("short", false), 1);
+          return oneOf(loc.months("short", false), 1, loc);
         case "LLLL":
-          return oneOf(loc.months("long", false), 1);
+          return oneOf(loc.months("long", false), 1, loc);
         // dates
         case "d":
           return intUnit(oneOrTwo);
@@ -206,7 +233,7 @@ function unitForToken(token, loc) {
           return digitString(one);
         // meridiem
         case "a":
-          return oneOf(loc.meridiems(), 0);
+          return oneOf(loc.meridiems(), 0, loc);
         // weekYear (k)
         case "kkkk":
           return intUnit(four);
@@ -222,13 +249,13 @@ function unitForToken(token, loc) {
         case "c":
           return intUnit(one);
         case "EEE":
-          return oneOf(loc.weekdays("short", true), 1);
+          return oneOf(loc.weekdays("short", true), 1, loc);
         case "EEEE":
-          return oneOf(loc.weekdays("long", true), 1);
+          return oneOf(loc.weekdays("long", true), 1, loc);
         case "ccc":
-          return oneOf(loc.weekdays("short", false), 1);
+          return oneOf(loc.weekdays("short", false), 1, loc);
         case "cccc":
-          return oneOf(loc.weekdays("long", false), 1);
+          return oneOf(loc.weekdays("long", false), 1, loc);
         // offset/zone
         case "Z":
         case "ZZ":
@@ -363,7 +390,11 @@ function match(input, regex, handlers) {
         const h = handlers[i],
           groups = h.groups ? h.groups + 1 : 1;
         if (!h.literal && h.token) {
-          all[h.token.val[0]] = h.deser(matches.slice(matchIndex, matchIndex + groups));
+          const val = h.deser(matches.slice(matchIndex, matchIndex + groups));
+          if (h.rejectNaN && Number.isNaN(val)) {
+            return [null, {}];
+          }
+          all[h.token.val[0]] = val;
         }
         matchIndex += groups;
       }

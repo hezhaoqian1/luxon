@@ -289,6 +289,7 @@ function adjustTime(inst, dur) {
     ts += millisToAdd;
     // that could have changed the offset by going over a DST, but we want to keep the ts the same
     o = inst.zone.offset(ts);
+    wasHole = false;
   }
 
   return { ts, o, wasHole };

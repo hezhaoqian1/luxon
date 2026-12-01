@@ -49,7 +49,7 @@ function getLocaleRangeSeparator(locale) {
       }
     }
   } catch (e) {
-    sep = " \u2013 ";
+    return " \u2013 ";
   }
   if (rangeSeparatorCache.size >= MAX_RANGE_SEP_CACHE_SIZE) {
     rangeSeparatorCache.clear();
@@ -135,6 +135,10 @@ const macroTokenToFormatOpts = {
 export default class Formatter {
   static create(locale, opts = {}) {
     return new Formatter(locale, opts);
+  }
+
+  static resetCache() {
+    rangeSeparatorCache.clear();
   }
 
   static parseFormat(fmt) {

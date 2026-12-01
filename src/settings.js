@@ -1,6 +1,7 @@
 import SystemZone from "./zones/systemZone.js";
 import IANAZone from "./zones/IANAZone.js";
 import Locale from "./impl/locale.js";
+import Formatter from "./impl/formatter.js";
 import DateTime from "./datetime.js";
 import Interval from "./interval.js";
 
@@ -177,6 +178,7 @@ export default class Settings {
     IANAZone.resetCache();
     DateTime.resetCache();
     Interval.resetCache();
+    Formatter.resetCache();
     resetDigitRegexCache();
   }
 }

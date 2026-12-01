@@ -162,21 +162,30 @@ export function parseMillis(fraction) {
   }
 }
 
+function snapNonZeroInteger(val) {
+  const r = Math.round(val);
+  const diff = Math.abs(val - r);
+  return r !== 0 && diff < 1e-6 && diff < 4 * Number.EPSILON * Math.abs(r) ? r : val;
+}
+
 export function roundTo(number, digits, rounding = "round") {
   const factor = 10 ** digits;
+  const raw = number * factor;
+  const scaled = snapNonZeroInteger(raw);
   switch (rounding) {
     case "expand":
-      return number > 0
-        ? Math.ceil(number * factor) / factor
-        : Math.floor(number * factor) / factor;
+      return number > 0 ? Math.ceil(scaled) / factor : Math.floor(scaled) / factor;
     case "trunc":
-      return Math.trunc(number * factor) / factor;
-    case "round":
-      return Math.round(number * factor) / factor;
+      return Math.trunc(scaled) / factor;
+    case "round": {
+      const doubled = raw * 2;
+      const halfSnapped = Number.isFinite(doubled) ? snapNonZeroInteger(doubled) / 2 : raw;
+      return Math.round(halfSnapped) / factor;
+    }
     case "floor":
-      return Math.floor(number * factor) / factor;
+      return Math.floor(scaled) / factor;
     case "ceil":
-      return Math.ceil(number * factor) / factor;
+      return Math.ceil(scaled) / factor;
     default:
       throw new RangeError(`Value rounding ${rounding} is out of range`);
   }

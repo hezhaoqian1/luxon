@@ -508,8 +508,8 @@ export default class Formatter {
         knownEnglish
           ? English.eraForDateTime(dt, length)
           : useDateTimeFormatter
-          ? string({ era: length }, "era")
-          : this.loc.extractWithIntl(dt, this.loc.gregorianIntl(), { era: length }, "era"),
+          ? string({ era: length }, "era") || ""
+          : this.loc.extractWithIntl(dt, this.loc.gregorianIntl(), { era: length }, "era") || "",
       tokenToString = (token) => {
         // Where possible: https://cldr.unicode.org/translation/date-time/date-time-symbols
         switch (token) {

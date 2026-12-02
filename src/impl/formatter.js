@@ -479,7 +479,14 @@ export default class Formatter {
           ? English.monthForDateTime(dt, length)
           : isJapanese && (length === "short" || length === "long")
           ? this.loc.dtFormatter(dt, { month: length }).format()
-          : string(standalone ? { month: length } : { month: length, day: "numeric" }, "month"),
+          : useDateTimeFormatter
+          ? string(standalone ? { month: length } : { month: length, day: "numeric" }, "month")
+          : this.loc.extractWithIntl(
+              dt,
+              this.loc.gregorianIntl(),
+              standalone ? { month: length } : { month: length, day: "numeric" },
+              "month"
+            ),
       weekday = (length, standalone) =>
         knownEnglish
           ? English.weekdayForDateTime(dt, length)

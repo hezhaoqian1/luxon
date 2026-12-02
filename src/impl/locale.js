@@ -989,10 +989,16 @@ export default class Locale {
       const intl = format ? { month: length, day: "numeric" } : { month: length },
         formatStr = format ? "format" : "standalone";
       if (!this.monthsCache[formatStr][length]) {
+        const hasExplicitCalendar = Boolean(
+          this.outputCalendar && this.explicitOutputCalendar !== false
+        );
+        const monthsIntl = !hasExplicitCalendar ? this.gregorianIntl() : this.intl;
         const mapper = !monthSpecialCase
-          ? (dt) => this.extract(dt, intl, "month")
-          : (dt) => this.dtFormatter(dt, intl).format();
-        const calendar = resolveCalendarForMonths(this.outputCalendar, this.intl);
+          ? (dt) => this.extractWithIntl(dt, monthsIntl, intl, "month")
+          : (dt) => new PolyDateFormatter(dt, monthsIntl, intl, this.locale).format();
+        const calendar = !hasExplicitCalendar
+          ? "gregory"
+          : resolveCalendarForMonths(this.outputCalendar, monthsIntl);
         this.monthsCache[formatStr][length] = mapMonths(mapper, calendar);
       }
       return this.monthsCache[formatStr][length];

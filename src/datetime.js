@@ -4001,7 +4001,8 @@ export default class DateTime {
 
     if (
       !localeToUse.equals(formatParser.locale) ||
-      localeToUse.explicitNumberingSystem !== formatParser.locale.explicitNumberingSystem
+      localeToUse.explicitNumberingSystem !== formatParser.locale.explicitNumberingSystem ||
+      localeToUse.explicitOutputCalendar !== formatParser.locale.explicitOutputCalendar
     ) {
       throw new InvalidArgumentError(
         `fromFormatParser called with a locale of ${localeToUse}, ` +

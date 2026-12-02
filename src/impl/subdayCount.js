@@ -18,6 +18,7 @@ const periodicSubdayCache = new Map();
 const canonicalZoneCache = new Map();
 const builtinIanaInstances = new WeakSet();
 const builtinSystemInstances = new WeakSet();
+let defaultSystemFormatOffset = null;
 
 export function registerBuiltinIanaZone(zone, proto) {
   if (Object.getPrototypeOf(zone) === proto) {
@@ -25,9 +26,12 @@ export function registerBuiltinIanaZone(zone, proto) {
   }
 }
 
-export function registerBuiltinSystemZone(zone, proto) {
+export function registerBuiltinSystemZone(zone, proto, formatOffsetFn) {
   if (Object.getPrototypeOf(zone) === proto) {
     builtinSystemInstances.add(zone);
+    if (defaultSystemFormatOffset === null && typeof formatOffsetFn === "function") {
+      defaultSystemFormatOffset = formatOffsetFn;
+    }
   }
 }
 
@@ -47,6 +51,14 @@ export function isBuiltinTzdbZone(zone) {
 
 export function isBuiltinIanaZone(zone) {
   return getBuiltinTzdbZoneKind(zone) === "iana";
+}
+
+export function isDefaultSystemFormatOffset(zone) {
+  return (
+    builtinSystemInstances.has(zone) &&
+    defaultSystemFormatOffset !== null &&
+    zone.formatOffset === defaultSystemFormatOffset
+  );
 }
 
 function getPeriodicCacheKey(zone, zoneKind, unitMs) {

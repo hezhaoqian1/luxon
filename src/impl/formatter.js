@@ -1,7 +1,8 @@
 import * as English from "./english.js";
 import * as Formats from "./formats.js";
-import { padStart } from "./util.js";
+import { formatOffset as formatOffsetValue, padStart } from "./util.js";
 import IANAZone from "../zones/IANAZone.js";
+import { isDefaultSystemFormatOffset } from "./subdayCount.js";
 
 const RANGE_SEP_SAMPLE_START = new Date(Date.UTC(2024, 5, 15, 10, 30, 0));
 const RANGE_SEP_SAMPLE_END = new Date(Date.UTC(2025, 6, 16, 14, 45, 0));
@@ -457,8 +458,14 @@ export default class Formatter {
         if (dt.isOffsetFixed && dt.offset === 0 && opts.allowZ) {
           return "Z";
         }
+        if (!dt.isValid) {
+          return "";
+        }
+        if (isDefaultSystemFormatOffset(dt.zone)) {
+          return formatOffsetValue(dt.o, opts.format);
+        }
 
-        return dt.isValid ? dt.zone.formatOffset(dt.ts, opts.format) : "";
+        return dt.zone.formatOffset(dt.ts, opts.format);
       },
       meridiem = () =>
         knownEnglish

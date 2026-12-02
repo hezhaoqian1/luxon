@@ -11,7 +11,7 @@ let singleton = null;
 export default class SystemZone extends Zone {
   constructor() {
     super();
-    registerBuiltinSystemZone(this, SystemZone.prototype);
+    registerBuiltinSystemZone(this, SystemZone.prototype, defaultSystemFormatOffset);
   }
   /**
    * Get a singleton instance of the local zone
@@ -78,3 +78,5 @@ export default class SystemZone extends Zone {
     return true;
   }
 }
+
+const defaultSystemFormatOffset = SystemZone.prototype.formatOffset;

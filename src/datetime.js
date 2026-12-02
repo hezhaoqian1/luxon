@@ -2883,7 +2883,20 @@ export default class DateTime {
    * @type {string}
    */
   get monthShort() {
-    return this.isValid ? Info.months("short", { locObj: this.loc })[this.month - 1] : null;
+    if (!this.isValid) {
+      return null;
+    }
+    if (
+      this.loc.outputCalendar &&
+      this.loc.explicitOutputCalendar !== false &&
+      this.loc.outputCalendar !== "gregory"
+    ) {
+      const intlLower = this.loc.intl.toLowerCase();
+      return intlLower === "ja" || intlLower.startsWith("ja-")
+        ? this.loc.dtFormatter(this, { month: "short" }).format()
+        : this.loc.extract(this, { month: "short" }, "month");
+    }
+    return Info.months("short", { locObj: this.loc })[this.month - 1];
   }
 
   /**
@@ -2893,7 +2906,20 @@ export default class DateTime {
    * @type {string}
    */
   get monthLong() {
-    return this.isValid ? Info.months("long", { locObj: this.loc })[this.month - 1] : null;
+    if (!this.isValid) {
+      return null;
+    }
+    if (
+      this.loc.outputCalendar &&
+      this.loc.explicitOutputCalendar !== false &&
+      this.loc.outputCalendar !== "gregory"
+    ) {
+      const intlLower = this.loc.intl.toLowerCase();
+      return intlLower === "ja" || intlLower.startsWith("ja-")
+        ? this.loc.dtFormatter(this, { month: "long" }).format()
+        : this.loc.extract(this, { month: "long" }, "month");
+    }
+    return Info.months("long", { locObj: this.loc })[this.month - 1];
   }
 
   /**

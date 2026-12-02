@@ -877,7 +877,7 @@ function setZoneNoThrow(
     let o = liveOffset;
     let wasHole = false;
     if (keepLocalTime || keepCalendarTime) {
-      const offsetGuess = checkSystemOffset ? liveOffset : zone.offset(inst.ts);
+      const offsetGuess = checkSystemOffset ? liveOffset : safeZoneOffset(zone, inst.ts);
       const asObj = inst.toObject();
       [newTS, o, wasHole] = objToTS(asObj, offsetGuess, zone);
     }

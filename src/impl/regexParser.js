@@ -76,8 +76,8 @@ function simpleParse(...keys) {
 }
 
 // ISO and SQL parsing
-const offsetRegex = /(?:([Zz])|([+-]\d\d)(?::?(\d\d))?)/;
-const isoDateOnlyOffsetRegex = /(?:([Zz])|([+-]\d\d):?(\d\d))/;
+const offsetRegex = /(?:([Zz])|([+-](?:[01]\d|2[0-3]))(?::?([0-5]\d))?)/;
+const isoDateOnlyOffsetRegex = /(?:([Zz])|([+-](?:[01]\d|2[0-3])):?([0-5]\d))/;
 const isoExtendedZone = `(?:${offsetRegex.source}?(?:\\[(${ianaRegex.source}|${isoOffsetZoneRegex.source})\\])?)?`;
 const isoRequiredExtendedZone = RegExp(
   `(?=.)${isoDateOnlyOffsetRegex.source}?(?:\\[(${ianaRegex.source}|${isoOffsetZoneRegex.source})\\])?`
@@ -245,7 +245,7 @@ function fromStrings(weekdayStr, yearStr, monthStr, dayStr, hourStr, minuteStr, 
 
 // RFC 2822/5322
 const rfc2822 =
-  /^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s)?(\d{1,2})\s(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s(\d{2,4})\s(\d\d):(\d\d)(?::(\d\d))?\s(?:(UT|GMT|[ECMP][SD]T)|([Zz])|(?:([+-]\d\d)(\d\d)))$/;
+  /^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s)?(\d{1,2})\s(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s(\d{2,4})\s(\d\d):(\d\d)(?::(\d\d))?\s(?:(UT|GMT|[ECMP][SD]T)|([Zz])|(?:([+-](?:[01]\d|2[0-3]))([0-5]\d)))$/;
 
 function extractRFC2822(match) {
   const [

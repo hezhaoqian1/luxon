@@ -81,9 +81,13 @@ function offset(regex, groups) {
       }
       const hDigits = hour ? digits.slice(0, hRaw.length) : hour;
       const mDigits = min ? digits.slice(hRaw.length) : min;
+      if ((hDigits && parseInt(hDigits, 10) > 23) || (mDigits && parseInt(mDigits, 10) > 59)) {
+        return NaN;
+      }
       return signedOffset(hour ? hour[0] + hDigits : hour, mDigits) || 0;
     },
     groups,
+    rejectNaN: true,
   };
 }
 

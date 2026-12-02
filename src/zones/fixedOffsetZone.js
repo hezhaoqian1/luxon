@@ -38,7 +38,7 @@ export default class FixedOffsetZone extends Zone {
    */
   static parseSpecifier(s) {
     if (s) {
-      const r = s.match(/^utc(?:([+-]\d{1,2})(?::(\d{2}))?)?$/i);
+      const r = s.match(/^utc(?:([+-](?:[01]?\d|2[0-3]))(?::([0-5]\d))?)?$/i);
       if (r) {
         return new FixedOffsetZone(signedOffset(r[1], r[2]));
       }

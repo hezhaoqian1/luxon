@@ -711,12 +711,28 @@ export default class Interval {
   hasSame(unit, opts) {
     if (!this.isValid) return false;
     const normalizedUnit = Duration.normalizeUnit(unit);
+    const isSameSystemZone =
+      this.s.zone.type === "system" &&
+      this.e.zone.type === "system" &&
+      this.s.zone.equals(this.e.zone) &&
+      this.e.zone.equals(this.s.zone);
     // For an empty interval, compare the endpoints directly so that endpoints
     // in different zones (with differing local unit values) are respected.
+    // Same-SystemZone endpoints are evaluated uniformly in the live SystemZone,
+    // matching Interval#count, diffRelative, and DateTime#equals.
     if (this.isEmpty()) {
+      if (isSameSystemZone) {
+        if (
+          normalizedUnit === "milliseconds" ||
+          (normalizedUnit === "seconds" && isBuiltinTzdbZone(this.s.zone))
+        ) {
+          return true;
+        }
+        return Number.isFinite(safeZoneOffset(this.s.zone, Math.floor(this.s.ts)));
+      }
       return this.s.hasSame(this.e, normalizedUnit, opts);
     }
-    if (sameEffectiveZone(this.s, this.e)) {
+    if (isSameSystemZone || sameEffectiveZone(this.s, this.e)) {
       if (
         (normalizedUnit === "hours" && this.e.ts - this.s.ts > 2 * HOUR_MS) ||
         (normalizedUnit === "minutes" && this.e.ts - this.s.ts > 2 * MINUTE_MS) ||
@@ -731,11 +747,27 @@ export default class Interval {
     const startDT =
       firstTs === this.s.ts
         ? this.s
-        : new DateTime({ ts: firstTs, zone: this.s.zone, loc: this.s.loc });
+        : new DateTime({
+            ts: firstTs,
+            zone: this.s.zone,
+            loc: this.s.loc,
+            o:
+              this.s.zone.type === "system" && safeZoneOffset(this.s.zone, this.s.ts) !== this.s.o
+                ? this.s.o
+                : undefined,
+          });
     const endDT =
       lastTs === this.e.ts
         ? this.e
-        : new DateTime({ ts: lastTs, zone: this.e.zone, loc: this.e.loc });
+        : new DateTime({
+            ts: lastTs,
+            zone: this.e.zone,
+            loc: this.e.loc,
+            o:
+              this.e.zone.type === "system" && safeZoneOffset(this.e.zone, this.e.ts) !== this.e.o
+                ? this.e.o
+                : undefined,
+          });
     return startDT.hasSame(endDT, normalizedUnit, opts);
   }
 

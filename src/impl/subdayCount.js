@@ -138,6 +138,17 @@ function offsetsMatchForEffectiveZone(zoneKind, zoneO, otherKind, otherO, ts) {
 
 export function sameEffectiveZone(start, end) {
   if (start.zone.equals(end.zone)) {
+    if (start.zone.type === "system" || end.zone.type === "system") {
+      if (start.zone !== end.zone && !end.zone.equals(start.zone)) {
+        return false;
+      }
+      const startLiveO = safeZoneOffset(start.zone, start.ts);
+      const endLiveO =
+        start.zone === end.zone && start.ts === end.ts
+          ? startLiveO
+          : safeZoneOffset(end.zone, end.ts);
+      return startLiveO === start.o && endLiveO === end.o;
+    }
     return true;
   }
   const startKind = getBuiltinTzdbZoneKind(start.zone);

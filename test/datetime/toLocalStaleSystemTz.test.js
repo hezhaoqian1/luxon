@@ -453,10 +453,13 @@ assert.strictEqual(expectedForward, "la semaine prochaine");
 assert.strictEqual(expectedBackward, "la semaine derni\\u00e8re");
 
 process.env.TZ = "Pacific/Honolulu";
+// Co-stale SystemZone pairs refresh atomically to the live zone (aligning with Audit B19,
+// Wave 30-1, and Interval#hasSame): in Pacific/Honolulu both instants fall on Sunday Jul 7 (wk 27),
+// so both directions are antisymmetrically "cette semaine".
 const afterSwitchForward = monNy.toRelativeCalendar({ ...opts, base: sunNy });
 const afterSwitchBackward = sunNy.toRelativeCalendar({ ...opts, base: monNy });
-assert.strictEqual(afterSwitchForward, expectedForward);
-assert.strictEqual(afterSwitchBackward, expectedBackward);
+assert.strictEqual(afterSwitchForward, "cette semaine");
+assert.strictEqual(afterSwitchBackward, "cette semaine");
 `);
   });
 });

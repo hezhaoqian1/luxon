@@ -1262,7 +1262,8 @@ function diffRelative(start, end, opts) {
           end.isValid &&
           start.zone.type === "system" &&
           end.zone.type === "system" &&
-          start.zone.equals(end.zone);
+          start.zone.equals(end.zone) &&
+          (start.zone === end.zone || end.zone.equals(start.zone));
         if (isSystemSubDay || !endForWeek.hasSame(start, normalizedUnit, { useLocaleWeeks })) {
           if (start.isValid && end.isValid && (isSystemSubDay || sameEffectiveZone(start, end))) {
             if (!isSubDayUnit) {
@@ -1355,8 +1356,10 @@ function diffRelative(start, end, opts) {
   if (start.isValid && end.isValid && !sameEffectiveZone(start, end)) {
     try {
       const projected = setZoneNoThrow(start, end.zone);
-      if (projected.isValid) {
+      const refreshedEnd = end.zone.type === "system" ? setZoneNoThrow(end, end.zone) : end;
+      if (projected.isValid && refreshedEnd.isValid) {
         start = projected;
+        end = refreshedEnd;
       }
     } catch (e) {
       // Keep original start if projecting into end.zone throws

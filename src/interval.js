@@ -580,8 +580,12 @@ export default class Interval {
       return Math.floor(lastTs / 1000) - Math.floor(firstTs / 1000) + 1;
     }
 
-    let firstO = firstTs === this.s.ts ? this.s.o : safeZoneOffset(zone, firstTs);
-    if (Number.isNaN(firstO)) {
+    let firstO =
+      firstTs === this.s.ts && zone.type !== "system" ? this.s.o : safeZoneOffset(zone, firstTs);
+    if (!Number.isFinite(firstO)) {
+      if (zone.type === "system") {
+        return NaN;
+      }
       firstO = this.s.o;
     }
 

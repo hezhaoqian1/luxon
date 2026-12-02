@@ -1150,55 +1150,66 @@ function diffRelative(start, end, opts) {
           useLocaleWeeks && normalizedUnit === "weeks" && effectiveLoc !== end.loc
             ? clone(end, { loc: effectiveLoc })
             : end;
-        if (!endForWeek.hasSame(start, normalizedUnit, { useLocaleWeeks })) {
-          if (start.isValid && end.isValid && sameEffectiveZone(start, end)) {
-            if (
-              normalizedUnit === "years" ||
-              normalizedUnit === "quarters" ||
-              normalizedUnit === "months" ||
-              normalizedUnit === "weeks" ||
-              normalizedUnit === "days"
-            ) {
+        const isSubDayUnit =
+          normalizedUnit === "hours" ||
+          normalizedUnit === "minutes" ||
+          normalizedUnit === "seconds";
+        const isSystemSubDay =
+          isSubDayUnit &&
+          start.isValid &&
+          end.isValid &&
+          start.zone.type === "system" &&
+          end.zone.type === "system" &&
+          start.zone.equals(end.zone);
+        if (isSystemSubDay || !endForWeek.hasSame(start, normalizedUnit, { useLocaleWeeks })) {
+          if (start.isValid && end.isValid && (isSystemSubDay || sameEffectiveZone(start, end))) {
+            if (!isSubDayUnit) {
               return calendarUnitDiff(start.c, end.c, normalizedUnit, startOfWeek);
             }
-            if (
-              normalizedUnit === "hours" ||
-              normalizedUnit === "minutes" ||
-              normalizedUnit === "seconds"
-            ) {
-              const earlier = start.ts < end.ts ? start : end;
-              const later = start.ts < end.ts ? end : start;
-              const earlierOMs = Math.round(earlier.o * MINUTE_MS);
-              const laterOMs = Math.round(later.o * MINUTE_MS);
+            const earlier = start.ts < end.ts ? start : end;
+            const later = start.ts < end.ts ? end : start;
+            const zone = earlier.zone;
+            const isSystemZone = zone.type === "system";
+            const earlierO = isSystemZone ? safeZoneOffset(zone, earlier.ts) : earlier.o;
+            const laterO = isSystemZone
+              ? later.ts === earlier.ts
+                ? earlierO
+                : safeZoneOffset(zone, later.ts)
+              : later.o;
+            if (!isSystemZone || (Number.isFinite(earlierO) && Number.isFinite(laterO))) {
+              const earlierOMs = Math.round(earlierO * MINUTE_MS);
+              const laterOMs = Math.round(laterO * MINUTE_MS);
               const firstTs = Math.trunc(earlier.ts + earlierOMs) - earlierOMs;
               const lastTs = Math.max(firstTs, Math.trunc(later.ts + laterOMs) - laterOMs);
-              const zone = earlier.zone;
               let count;
               if (normalizedUnit === "seconds") {
                 if (isBuiltinTzdbZone(zone)) {
                   count = Math.floor(lastTs / 1000) - Math.floor(firstTs / 1000) + 1;
                 } else if (zone.isUniversal) {
-                  count = singleOffsetCount(firstTs, lastTs, earlier.o, 1000);
+                  count = singleOffsetCount(firstTs, lastTs, earlierO, 1000);
                 } else {
-                  count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, 1000);
+                  count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlierO, 1000);
                 }
               } else if (normalizedUnit === "minutes") {
                 if (
                   zone.isUniversal ||
                   (isBuiltinTzdbZone(zone) &&
                     firstTs >= SUBMINUTE_OFFSET_CUTOFF_TS &&
-                    Number.isInteger(earlier.o))
+                    Number.isInteger(earlierO))
                 ) {
-                  count = singleOffsetCount(firstTs, lastTs, earlier.o, MINUTE_MS);
+                  count = singleOffsetCount(firstTs, lastTs, earlierO, MINUTE_MS);
                 } else {
-                  count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, MINUTE_MS);
+                  count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlierO, MINUTE_MS);
                 }
               } else {
-                count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlier.o, HOUR_MS);
+                count = countSubDayUnitsInZone(zone, firstTs, lastTs, earlierO, HOUR_MS);
               }
               if (Number.isFinite(count)) {
-                return (end.ts >= start.ts ? 1 : -1) * (count - 1);
+                return count === 1 ? 0 : (end.ts >= start.ts ? 1 : -1) * (count - 1);
               }
+            }
+            if (isSystemSubDay && endForWeek.hasSame(start, normalizedUnit, { useLocaleWeeks })) {
+              return 0;
             }
           }
           const startForWeek =
@@ -2843,7 +2854,8 @@ export default class DateTime {
     if (!this.isValid || this.isOffsetFixed) {
       return false;
     } else {
-      return computeIsInDST(this.zone, this.ts, this.o);
+      const o = this.zone.type === "system" ? this.zone.offset(this.ts) : this.o;
+      return Number.isFinite(o) ? computeIsInDST(this.zone, this.ts, o) : false;
     }
   }
 

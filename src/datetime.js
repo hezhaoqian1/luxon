@@ -246,20 +246,12 @@ function objToTS(obj, offset, zone) {
 
 // create a new DT instance by adding a duration, adjusting for DSTs
 function adjustTime(inst, dur) {
-  const oPre = inst.o,
-    year = inst.c.year + Math.trunc(dur.years),
-    month = inst.c.month + Math.trunc(dur.months) + Math.trunc(dur.quarters) * 3,
-    c = {
-      ...inst.c,
-      year,
-      month,
-      day:
-        Math.min(inst.c.day, daysInMonth(year, month)) +
-        Math.trunc(dur.days) +
-        Math.trunc(dur.weeks) * 7,
-    },
+  const intYears = Math.trunc(dur.years),
+    intMonths = Math.trunc(dur.months) + Math.trunc(dur.quarters) * 3,
+    intDays = Math.trunc(dur.days) + Math.trunc(dur.weeks) * 7,
+    hasCalendarShift = intYears !== 0 || intMonths !== 0 || intDays !== 0,
     fractional = {},
-    fracYears = dur.years - Math.trunc(dur.years),
+    fracYears = dur.years - intYears,
     fracQuarters = dur.quarters - Math.trunc(dur.quarters),
     fracMonths = dur.months - Math.trunc(dur.months),
     fracWeeks = dur.weeks - Math.trunc(dur.weeks),
@@ -276,12 +268,58 @@ function adjustTime(inst, dur) {
   if (dur.milliseconds !== 0) fractional.milliseconds = dur.milliseconds;
 
   const millisToAdd =
-      Object.keys(fractional).length === 0
-        ? 0
-        : Duration.fromObject(fractional, {
-            conversionAccuracy: dur.conversionAccuracy,
-            matrix: dur.matrix,
-          }).as("milliseconds"),
+    Object.keys(fractional).length === 0
+      ? 0
+      : Duration.fromObject(fractional, {
+          conversionAccuracy: dur.conversionAccuracy,
+          matrix: dur.matrix,
+        }).as("milliseconds");
+
+  let oPre = inst.o;
+  let baseC = inst.c;
+
+  if (inst.zone.type === "system") {
+    if (!hasCalendarShift) {
+      if (millisToAdd === 0) {
+        const liveO = inst.zone.offset(inst.ts);
+        if (Number.isNaN(liveO)) {
+          return { ts: NaN, o: NaN, wasHole: false };
+        }
+        return { ts: normalizeSubdayTs(inst.ts, liveO), o: liveO, wasHole: false };
+      }
+      const baseTs = Number.isInteger(inst.ts)
+        ? inst.ts + 0
+        : normalizeSubdayTs(
+            inst.ts,
+            ((o) => (Number.isNaN(o) ? inst.o : o))(inst.zone.offset(inst.ts))
+          );
+      const ts = baseTs + millisToAdd;
+      const o = inst.zone.offset(ts);
+      return { ts, o, wasHole: false };
+    }
+
+    const liveO = inst.zone.offset(inst.ts);
+    if (liveO !== inst.o) {
+      if (Number.isNaN(liveO)) {
+        return { ts: NaN, o: NaN, wasHole: false };
+      }
+      const shiftedMs = inst.ts + liveO * 60 * 1000;
+      if (Number.isNaN(shiftedMs) || Math.abs(shiftedMs) > MAX_DATE) {
+        return { ts: NaN, o: NaN, wasHole: false };
+      }
+      oPre = liveO;
+      baseC = tsToObj(inst.ts, liveO);
+    }
+  }
+
+  const year = baseC.year + intYears,
+    month = baseC.month + intMonths,
+    c = {
+      ...baseC,
+      year,
+      month,
+      day: Math.min(baseC.day, daysInMonth(year, month)) + intDays,
+    },
     localTS = objToLocalTS(c);
 
   let [ts, o, wasHole] = fixOffset(localTS, oPre, inst.zone);
@@ -860,7 +898,17 @@ export function plusNoThrow(inst, duration) {
         : new Invalid(dur.invalidReason || "invalid duration", dur.invalidExplanation || null);
     return new DateTime({ invalid });
   }
-  return clone(inst, adjustTime(inst, dur));
+  const adjusted = adjustTime(inst, dur);
+  if (inst.zone.type === "system" && adjusted.ts === inst.ts && adjusted.o !== inst.o) {
+    return new DateTime({
+      ts: adjusted.ts,
+      zone: inst.zone,
+      loc: inst.loc,
+      o: adjusted.o,
+      wasHole: adjusted.wasHole,
+    });
+  }
+  return clone(inst, adjusted);
 }
 
 function setNoThrow(inst, values) {
@@ -886,6 +934,11 @@ function setNoThrow(inst, values) {
 
   if (containsGregorMD && containsOrdinal) {
     throw new ConflictingSpecificationError("Can't mix ordinal dates with month/day");
+  }
+
+  if (inst.zone.type === "system") {
+    inst = setZoneNoThrow(inst, inst.zone);
+    if (!inst.isValid) return inst;
   }
 
   let mixed;
@@ -915,6 +968,10 @@ function startOfNoThrow(inst, unit, { useLocaleWeeks = false } = {}) {
   if (!inst.isValid) return inst;
 
   const normalizedUnit = Duration.normalizeUnit(unit);
+  if (inst.zone.type === "system") {
+    inst = setZoneNoThrow(inst, inst.zone);
+    if (!inst.isValid) return inst;
+  }
   if (normalizedUnit === "milliseconds") {
     return Number.isInteger(inst.ts)
       ? inst
@@ -940,6 +997,34 @@ function startOfNoThrow(inst, unit, { useLocaleWeeks = false } = {}) {
 }
 
 const diffHelpers = { plus: plusNoThrow, setZone: setZoneNoThrow };
+
+function invalidDurationNoThrow(reason) {
+  return new Duration({
+    invalid: reason instanceof Invalid ? reason : new Invalid(reason),
+  });
+}
+
+const diffNoThrowHelpers = {
+  plus: plusNoThrow,
+  setZone: setZoneNoThrow,
+  invalidDuration: invalidDurationNoThrow,
+};
+
+function diffNoThrow(inst, otherDateTime, unit = "milliseconds", opts = {}) {
+  if (!inst.isValid || !DateTime.isDateTime(otherDateTime) || !otherDateTime.isValid) {
+    return invalidDurationNoThrow("created by diffing an invalid DateTime");
+  }
+
+  const durOpts = { locale: inst.locale, numberingSystem: inst.numberingSystem, ...opts };
+
+  const units = maybeArray(unit).map(Duration.normalizeUnit),
+    otherIsLater = otherDateTime.valueOf() > inst.valueOf(),
+    earlier = otherIsLater ? inst : otherDateTime,
+    later = otherIsLater ? otherDateTime : inst,
+    diffed = diff(earlier, later, units, durOpts, diffNoThrowHelpers);
+
+  return otherIsLater ? diffed.negate() : diffed;
+}
 
 function calendarUnitDiff(sc, ec, normalizedUnit, startOfWeek = 1) {
   switch (normalizedUnit) {
@@ -1070,6 +1155,23 @@ function fallbackAlignedDiff(
   }
 }
 
+function fallbackRelativeDiff(start, end, normalizedUnit) {
+  const otherIsLater = start.valueOf() > end.valueOf();
+  const earlier = otherIsLater ? end : start;
+  const later = otherIsLater ? start : end;
+  const fixedEarlier = setZoneNoThrow(earlier, FixedOffsetZone.instance(earlier.o));
+  if (fixedEarlier.isValid) {
+    const fixedDiff = diffNoThrow(later, fixedEarlier, normalizedUnit);
+    if (fixedDiff.isValid) {
+      const val = fixedDiff.get(normalizedUnit);
+      return otherIsLater ? (val === 0 ? 0 : -val) : val;
+    }
+  }
+  return Duration.fromMillis(end.ts - start.ts, { conversionAccuracy: "longterm" }).as(
+    normalizedUnit
+  );
+}
+
 const RELATIVE_UNIT_RANK = {
   years: 8,
   quarters: 7,
@@ -1092,7 +1194,7 @@ function fullRelativeUnitSpan(earlier, largerUnit, smallerUnit) {
     if (!ref.isValid || !target.isValid) {
       return NaN;
     }
-    return target.diff(ref, smallerUnit).get(smallerUnit);
+    return diffNoThrow(target, ref, smallerUnit).get(smallerUnit);
   } catch (e) {
     return NaN;
   }
@@ -1228,10 +1330,25 @@ function diffRelative(start, end, opts) {
               startOfWeek
             );
           }
-          return endAligned.diff(startAligned, normalizedUnit).get(normalizedUnit);
+          const diffed = diffNoThrow(endAligned, startAligned, normalizedUnit);
+          if (start.isValid && end.isValid && !diffed.isValid) {
+            return fallbackAlignedDiff(
+              start,
+              end,
+              startAligned,
+              endAligned,
+              normalizedUnit,
+              startOfWeek
+            );
+          }
+          return diffed.get(normalizedUnit);
         } else return 0;
       } else {
-        return end.diff(start, normalizedUnit).get(normalizedUnit);
+        const diffed = diffNoThrow(end, start, normalizedUnit);
+        if (start.isValid && end.isValid && !diffed.isValid) {
+          return fallbackRelativeDiff(start, end, normalizedUnit);
+        }
+        return diffed.get(normalizedUnit);
       }
     };
 
@@ -3115,12 +3232,17 @@ export default class DateTime {
     if (!this.isValid) return this;
 
     const normalizedUnit = Duration.normalizeUnit(unit);
+    let inst = this;
+    if (inst.zone.type === "system") {
+      inst = setZoneNoThrow(inst, inst.zone);
+      if (!inst.isValid) return returnOrInvalid(inst);
+    }
     if (normalizedUnit === "milliseconds") {
-      return Number.isInteger(this.ts)
-        ? this
-        : cloneOrInvalid(this, {
-            ts: normalizeSubdayTs(this.ts, this.o),
-            o: this.o,
+      return Number.isInteger(inst.ts)
+        ? inst
+        : cloneOrInvalid(inst, {
+            ts: normalizeSubdayTs(inst.ts, inst.o),
+            o: inst.o,
             wasHole: false,
           });
     }
@@ -3130,49 +3252,49 @@ export default class DateTime {
       normalizedUnit === "minutes" ||
       normalizedUnit === "seconds"
     ) {
-      const [ts, o] = findSubdayEnd(this.ts, this.o, this.c, this.zone, normalizedUnit);
-      return cloneOrInvalid(this, { ts, o, wasHole: false });
+      const [ts, o] = findSubdayEnd(inst.ts, inst.o, inst.c, inst.zone, normalizedUnit);
+      return cloneOrInvalid(inst, { ts, o, wasHole: false });
     }
 
-    const nextLocalTS = calendarUnitStartLocalTS(this, normalizedUnit, useLocaleWeeks, true);
-    if (this.zone.isUniversal) {
-      return cloneOrInvalid(this, {
-        ts: nextLocalTS - this.o * 60000 - 1,
-        o: this.o,
+    const nextLocalTS = calendarUnitStartLocalTS(inst, normalizedUnit, useLocaleWeeks, true);
+    if (inst.zone.isUniversal) {
+      return cloneOrInvalid(inst, {
+        ts: nextLocalTS - inst.o * 60000 - 1,
+        o: inst.o,
         wasHole: false,
       });
     }
 
-    let oBefore = this.zone.offset(nextLocalTS - DAY_MS);
+    let oBefore = inst.zone.offset(nextLocalTS - DAY_MS);
     if (Number.isNaN(oBefore)) {
-      oBefore = this.o;
+      oBefore = inst.o;
     }
-    const [nextTsEarly, oEarly] = resolveCalendarBoundary(nextLocalTS, oBefore, this.zone);
+    const [nextTsEarly, oEarly] = resolveCalendarBoundary(nextLocalTS, oBefore, inst.zone);
     if (Number.isNaN(nextTsEarly)) {
       return DateTime.invalid("invalid input");
     }
 
-    let oAfter = this.zone.offset(nextLocalTS + DAY_MS);
+    let oAfter = inst.zone.offset(nextLocalTS + DAY_MS);
     if (Number.isNaN(oAfter)) {
       oAfter = oEarly;
     }
 
     if (oBefore > oAfter) {
-      const [nextTsLate] = fixOffset(nextLocalTS, oAfter, this.zone);
+      const [nextTsLate] = fixOffset(nextLocalTS, oAfter, inst.zone);
       if (!Number.isNaN(nextTsLate) && nextTsLate !== nextTsEarly) {
         const candTs = nextTsLate - 1;
-        const candO = this.zone.offset(candTs);
+        const candO = inst.zone.offset(candTs);
         if (!Number.isNaN(candO)) {
           const candObj = tsToObj(candTs, candO);
-          if (inSameCalendarUnit(candObj, this.c, normalizedUnit, nextLocalTS)) {
-            return cloneOrInvalid(this, { ts: candTs, o: candO, wasHole: false });
+          if (inSameCalendarUnit(candObj, inst.c, normalizedUnit, nextLocalTS)) {
+            return cloneOrInvalid(inst, { ts: candTs, o: candO, wasHole: false });
           }
         }
       }
     }
 
     const endTs = nextTsEarly - 1;
-    return cloneOrInvalid(this, { ts: endTs, wasHole: false });
+    return cloneOrInvalid(inst, { ts: endTs, wasHole: false });
   }
 
   // OUTPUT

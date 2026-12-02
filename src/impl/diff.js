@@ -114,7 +114,10 @@ function highOrderDiffs(cursor, later, units, { plus, setZone }) {
       lowestOrder = unit;
 
       if (!laterInZone) {
-        const projected = earlier.zone.equals(later.zone) ? later : setZone(later, earlier.zone);
+        const projected =
+          earlier.zone.equals(later.zone) && earlier.zone.type !== "system"
+            ? later
+            : setZone(later, earlier.zone);
         laterInZone = projected.isValid ? projected : later;
       }
 
@@ -153,6 +156,20 @@ function highOrderDiffs(cursor, later, units, { plus, setZone }) {
 }
 
 export default function (earlier, later, units, opts, helpers = defaultHelpers) {
+  if (
+    earlier.zone.type === "system" &&
+    units.some(
+      (u) => u === "years" || u === "quarters" || u === "months" || u === "weeks" || u === "days"
+    )
+  ) {
+    const refreshedEarlier = helpers.setZone(earlier, earlier.zone);
+    if (!refreshedEarlier.isValid) {
+      const reason = refreshedEarlier.invalid || "created by diffing an invalid DateTime";
+      return helpers.invalidDuration ? helpers.invalidDuration(reason) : Duration.invalid(reason);
+    }
+    earlier = refreshedEarlier;
+  }
+
   let [cursor, results, highWater, lowestOrder] = highOrderDiffs(earlier, later, units, helpers);
 
   const remainingMillis = later - cursor;

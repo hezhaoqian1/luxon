@@ -450,7 +450,10 @@ export default class Formatter {
 
   formatDateTimeFromString(dt, fmt) {
     const knownEnglish = this.loc.listingMode() === "en",
-      useDateTimeFormatter = this.loc.outputCalendar && this.loc.outputCalendar !== "gregory",
+      useDateTimeFormatter =
+        this.loc.outputCalendar &&
+        this.loc.explicitOutputCalendar !== false &&
+        this.loc.outputCalendar !== "gregory",
       intlLower = this.loc.intl.toLowerCase(),
       isJapanese = intlLower === "ja" || intlLower.startsWith("ja-"),
       string = (opts, extract) => this.loc.extract(dt, opts, extract),
@@ -495,7 +498,11 @@ export default class Formatter {
         }
       },
       era = (length) =>
-        knownEnglish ? English.eraForDateTime(dt, length) : string({ era: length }, "era"),
+        knownEnglish
+          ? English.eraForDateTime(dt, length)
+          : useDateTimeFormatter
+          ? string({ era: length }, "era")
+          : this.loc.extractWithIntl(dt, this.loc.gregorianIntl(), { era: length }, "era"),
       tokenToString = (token) => {
         // Where possible: https://cldr.unicode.org/translation/date-time/date-time-symbols
         switch (token) {

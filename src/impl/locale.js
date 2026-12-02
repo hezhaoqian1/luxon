@@ -1043,11 +1043,13 @@ export default class Locale {
     return listStuff(this, length, English.eras, () => {
       const intl = { era: length };
 
-      // This is problematic. Different calendars are going to define eras totally differently. What I need is the minimum set of dates
-      // to definitely enumerate them.
+      // Eras in Luxon parsing and Info.eras are Gregorian BC/AD; probe with Gregorian
+      // so locales whose default Intl calendar is non-Gregorian (e.g. th-TH, fa-IR)
+      // do not return duplicate single-era strings that negate AD years to BC.
       if (!this.eraCache[length]) {
+        const gregIntl = this.gregorianIntl();
         this.eraCache[length] = [DateTime.utc(-40, 1, 1), DateTime.utc(2017, 1, 1)].map((dt) =>
-          this.extract(dt, intl, "era")
+          this.extractWithIntl(dt, gregIntl, intl, "era")
         );
       }
 
@@ -1055,11 +1057,21 @@ export default class Locale {
     });
   }
 
-  extract(dt, intlOpts, field) {
-    const df = this.dtFormatter(dt, intlOpts),
+  gregorianIntl() {
+    return this.outputCalendar === "gregory"
+      ? this.intl
+      : intlConfigString(this.locale, this.numberingSystem, "gregory");
+  }
+
+  extractWithIntl(dt, intl, intlOpts, field) {
+    const df = new PolyDateFormatter(dt, intl, intlOpts, this.locale),
       results = df.formatToParts(),
       matching = results.find((m) => m.type.toLowerCase() === field);
     return matching ? matching.value : null;
+  }
+
+  extract(dt, intlOpts, field) {
+    return this.extractWithIntl(dt, this.intl, intlOpts, field);
   }
 
   numberFormatter(opts = {}) {

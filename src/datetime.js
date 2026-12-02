@@ -2990,16 +2990,23 @@ export default class DateTime {
     if (!this.isValid || this.isOffsetFixed) {
       return [this];
     }
+    let inst = this;
+    if (inst.zone.type === "system") {
+      inst = setZoneNoThrow(inst, inst.zone);
+      if (!inst.isValid) {
+        return [this];
+      }
+    }
     const dayMs = 86400000;
     const minuteMs = 60000;
-    const localTS = objToLocalTS(this.c);
-    const oEarlier = this.zone.offset(localTS - dayMs);
-    const oLater = this.zone.offset(localTS + dayMs);
+    const localTS = objToLocalTS(inst.c);
+    const oEarlier = inst.zone.offset(localTS - dayMs);
+    const oLater = inst.zone.offset(localTS + dayMs);
 
-    const o1 = this.zone.offset(localTS - oEarlier * minuteMs);
-    const o2 = this.zone.offset(localTS - oLater * minuteMs);
+    const o1 = inst.zone.offset(localTS - oEarlier * minuteMs);
+    const o2 = inst.zone.offset(localTS - oLater * minuteMs);
     if (o1 === o2) {
-      return [this];
+      return [inst];
     }
     const ts1 = localTS - o1 * minuteMs;
     const ts2 = localTS - o2 * minuteMs;
@@ -3011,9 +3018,9 @@ export default class DateTime {
       c1.second === c2.second &&
       c1.millisecond === c2.millisecond
     ) {
-      return [clone(this, { ts: ts1 }), clone(this, { ts: ts2 })];
+      return [clone(inst, { ts: ts1 }), clone(inst, { ts: ts2 })];
     }
-    return [this];
+    return [inst];
   }
 
   /**

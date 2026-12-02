@@ -93,8 +93,10 @@ const isoOrdinalRegex = /(\d{4})-?(\d{3})/;
 const extractISOWeekData = simpleParse("weekYear", "weekNumber", "weekday");
 const extractISOOrdinalData = simpleParse("year", "ordinal");
 const sqlYmdRegex = /(\d{4})-(\d\d)-(\d\d)/; // dumbed-down version of the ISO one
+const sqlFixedOffsetZoneRegex = /[Uu][Tt][Cc][+-](?:[01]?\d|2[0-3]):[0-5]\d/;
+const sqlFixedOffsetZoneExtractRegex = /^utc(?:([+-](?:[01]?\d|2[0-3]))(?::([0-5]\d))?)?$/i;
 const sqlTimeRegex = RegExp(
-  `${isoTimeBaseRegex.source} ?(?:${offsetRegex.source}|(${ianaRegex.source}))?`
+  `${isoTimeBaseRegex.source} ?(?:${offsetRegex.source}|(${sqlFixedOffsetZoneRegex.source}|${ianaRegex.source}))?`
 );
 const sqlTimeExtensionRegex = RegExp(`(?: ${sqlTimeRegex.source})?`);
 
@@ -142,6 +144,18 @@ function extractIANAZone(match, cursor) {
   const offsetMatch = isoOffsetZoneExtractRegex.exec(zoneStr);
   const zone = offsetMatch
     ? FixedOffsetZone.instance(signedOffset(offsetMatch[1], offsetMatch[2]) || 0)
+    : IANAZone.create(zoneStr);
+  return [{}, zone, cursor + 1];
+}
+
+function extractSQLZone(match, cursor) {
+  const zoneStr = match[cursor];
+  if (!zoneStr) {
+    return [{}, null, cursor + 1];
+  }
+  const fixedMatch = sqlFixedOffsetZoneExtractRegex.exec(zoneStr);
+  const zone = fixedMatch
+    ? FixedOffsetZone.instance(signedOffset(fixedMatch[1], fixedMatch[2]) || 0)
     : IANAZone.create(zoneStr);
   return [{}, zone, cursor + 1];
 }
@@ -402,12 +416,12 @@ const extractSQLYmdTimeAndOffset = combineExtractors(
   extractSQLYmd,
   extractISOTime,
   extractISOOffset,
-  extractIANAZone
+  extractSQLZone
 );
 const extractISOTimeOffsetAndIANAZone = combineExtractors(
   extractISOTime,
   extractISOOffset,
-  extractIANAZone
+  extractSQLZone
 );
 
 export function parseSQL(s) {

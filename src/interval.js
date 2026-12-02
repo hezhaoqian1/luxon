@@ -879,6 +879,32 @@ export default class Interval {
       (dur.values.weeks || 0) !== 0 ||
       (dur.values.days || 0) !== 0;
 
+    let stepBase = this.s,
+      fixedBase = this.s,
+      startO = this.s.o;
+    if (this.s.zone.type === "system") {
+      const liveO = this.s.zone.offset(this.s.ts);
+      if (Number.isFinite(liveO)) {
+        startO = liveO;
+        if (liveO !== this.s.o) {
+          const refreshed = new DateTime({
+            ts: this.s.ts,
+            zone: this.s.zone,
+            loc: this.s.loc,
+            o: liveO,
+          });
+          if (refreshed.isValid) {
+            stepBase = refreshed;
+            fixedBase = refreshed;
+          } else {
+            fixedBase = null;
+          }
+        }
+      } else {
+        fixedBase = null;
+      }
+    }
+
     let { s } = this,
       idx = 1,
       lastIdx = 0,
@@ -893,7 +919,7 @@ export default class Interval {
 
     const evalFixedMs = (stepIdx, preScaled) => {
       if (fixedStart === undefined) {
-        const localTs = objToLocalTS(this.s.c);
+        const localTs = fixedBase ? objToLocalTS(fixedBase.c) : NaN;
         fixedStart =
           Number.isFinite(localTs) && Math.abs(localTs) <= MAX_DATE
             ? new DateTime({ ts: localTs, zone: FixedOffsetZone.utcInstance })
@@ -920,7 +946,7 @@ export default class Interval {
     while (+s < +this.e) {
       const scaled = dur.mapUnits((x) => x * idx);
       const allScaledFinite = Object.values(scaled.values).every(Number.isFinite);
-      const added = allScaledFinite ? plusNoThrow(this.s, scaled) : null;
+      const added = allScaledFinite ? plusNoThrow(stepBase, scaled) : null;
       if (!added || !added.isValid) {
         if (allNonNegative) {
           results.push(Interval.fromDateTimes(s, this.e));
@@ -930,8 +956,8 @@ export default class Interval {
           return [];
         }
         const negOnly = scaled.mapUnits((x) => (x < 0 ? x : 0));
-        const negPart = plusNoThrow(this.s, negOnly);
-        const upperLimit = MAX_DATE - Math.max(0, Math.round(this.s.o * MINUTE_MS));
+        const negPart = plusNoThrow(stepBase, negOnly);
+        const upperLimit = MAX_DATE - Math.max(0, Math.round(startO * MINUTE_MS));
         if (negPart && negPart.isValid && +this.s + durMs * idx >= Math.min(upperLimit, +this.e)) {
           results.push(Interval.fromDateTimes(s, this.e));
           break;

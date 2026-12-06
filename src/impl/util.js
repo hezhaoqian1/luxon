@@ -228,9 +228,44 @@ export function daysFromCivil(year, month, day) {
   return era * 146097 + doe - 719468;
 }
 
+const FOUR_HUNDRED_YEARS_MS = 146097 * 86400000;
+const MAX_DATE = 8.64e15;
+
 // convert a calendar object to a local timestamp (epoch, but with the offset baked in)
 export function objToLocalTS(obj) {
-  let d = Date.UTC(
+  const year = Math.trunc(obj.year);
+
+  // for legacy reasons, Date.UTC interprets years between 0 and 99 as 19XX;
+  // shifting by 400 years preserves the exact proleptic Gregorian calendar
+  // (including leap year 0 and non-leap year 100) while letting Date.UTC
+  // handle arbitrary rollovers across all date and time units
+  if (year < 100 && year >= 0) {
+    let ts =
+      Date.UTC(
+        year + 400,
+        obj.month - 1,
+        obj.day,
+        obj.hour,
+        obj.minute,
+        obj.second,
+        obj.millisecond
+      ) - FOUR_HUNDRED_YEARS_MS;
+    if (Number.isNaN(ts)) {
+      ts =
+        Date.UTC(
+          year - 400,
+          obj.month - 1,
+          obj.day,
+          obj.hour,
+          obj.minute,
+          obj.second,
+          obj.millisecond
+        ) + FOUR_HUNDRED_YEARS_MS;
+    }
+    return Math.abs(ts) <= MAX_DATE ? ts + 0 : NaN;
+  }
+
+  return Date.UTC(
     obj.year,
     obj.month - 1,
     obj.day,
@@ -239,16 +274,6 @@ export function objToLocalTS(obj) {
     obj.second,
     obj.millisecond
   );
-
-  // for legacy reasons, years between 0 and 99 are interpreted as 19XX; revert that
-  if (obj.year < 100 && obj.year >= 0) {
-    d = new Date(d);
-    // set the month and day again, this is necessary because year 2000 is a leap year, but year 100 is not
-    // so if obj.year is in 99, but obj.day makes it roll over into year 100,
-    // the calculations done by Date.UTC are using year 2000 - which is incorrect
-    d.setUTCFullYear(obj.year, obj.month - 1, obj.day);
-  }
-  return +d;
 }
 
 // adapted from moment.js: https://github.com/moment/moment/blob/000ac1800e620f770f4eb31b5ae908f6167b0ab2/src/lib/units/week-calendar-utils.js

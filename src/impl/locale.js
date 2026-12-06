@@ -1075,7 +1075,7 @@ export default class Locale {
     return listStuff(
       this,
       undefined,
-      () => English.meridiems,
+      () => [...English.meridiems],
       () => {
         // In theory there could be aribitrary day periods. We're gonna assume there are exactly two
         // for AM and PM. This is probably wrong, but it's makes parsing way easier.

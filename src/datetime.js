@@ -2289,7 +2289,7 @@ export default class DateTime {
     } else {
       return returnOrInvalid(
         new DateTime({
-          ts: milliseconds,
+          ts: milliseconds + 0,
           zone: normalizeZone(options.zone, Settings.defaultZone),
           loc: Locale.fromObject(options),
         })

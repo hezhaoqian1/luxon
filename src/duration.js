@@ -69,6 +69,9 @@ export const lowOrderMatrix = {
   },
   daysInYearAccurate = 146097.0 / 400,
   daysInMonthAccurate = 146097.0 / 4800,
+  secondsInYearAccurate = (146097 * 24 * 60 * 60) / 400,
+  secondsInQuarterAccurate = secondsInYearAccurate / 4,
+  secondsInMonthAccurate = secondsInYearAccurate / 12,
   accurateMatrix = {
     years: {
       quarters: 4,
@@ -77,8 +80,8 @@ export const lowOrderMatrix = {
       days: daysInYearAccurate,
       hours: daysInYearAccurate * 24,
       minutes: daysInYearAccurate * 24 * 60,
-      seconds: daysInYearAccurate * 24 * 60 * 60,
-      milliseconds: daysInYearAccurate * 24 * 60 * 60 * 1000,
+      seconds: secondsInYearAccurate,
+      milliseconds: secondsInYearAccurate * 1000,
     },
     quarters: {
       months: 3,
@@ -86,16 +89,16 @@ export const lowOrderMatrix = {
       days: daysInYearAccurate / 4,
       hours: (daysInYearAccurate * 24) / 4,
       minutes: (daysInYearAccurate * 24 * 60) / 4,
-      seconds: (daysInYearAccurate * 24 * 60 * 60) / 4,
-      milliseconds: (daysInYearAccurate * 24 * 60 * 60 * 1000) / 4,
+      seconds: secondsInQuarterAccurate,
+      milliseconds: secondsInQuarterAccurate * 1000,
     },
     months: {
-      weeks: daysInMonthAccurate / 7,
+      weeks: 146097.0 / (4800 * 7),
       days: daysInMonthAccurate,
       hours: daysInMonthAccurate * 24,
       minutes: daysInMonthAccurate * 24 * 60,
-      seconds: daysInMonthAccurate * 24 * 60 * 60,
-      milliseconds: daysInMonthAccurate * 24 * 60 * 60 * 1000,
+      seconds: secondsInMonthAccurate,
+      milliseconds: secondsInMonthAccurate * 1000,
     },
     ...lowOrderMatrix,
   };

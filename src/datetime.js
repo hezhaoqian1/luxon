@@ -165,7 +165,17 @@ function fixOffset(localTS, o, tz) {
   let utcGuess = utcInitial;
 
   // Test whether the zone matches the offset for this ts
-  const o2 = tz.offset(utcGuess);
+  let o2 = tz.offset(utcGuess);
+
+  // If the initial offset guess pushed the probe past +-MAX_DATE (e.g. a modern
+  // offset guessed for a pre-dateline historical date or vice versa), retry at the
+  // clamped boundary so we can discover the era's true offset before giving up.
+  if (Number.isNaN(o2) && Math.abs(localTS) <= MAX_DATE && Math.abs(utcInitial) > MAX_DATE) {
+    o2 = tz.offset(utcInitial > MAX_DATE ? MAX_DATE : -MAX_DATE);
+    if (o === o2) {
+      return [NaN, NaN, false];
+    }
+  }
 
   // If so, offset didn't change and we're done
   if (o === o2) {

@@ -1,4 +1,4 @@
-import { formatOffset, parseZoneInfo, isUndefined, objToLocalTS } from "../impl/util.js";
+import { daysFromCivil, formatOffset, parseZoneInfo, isUndefined } from "../impl/util.js";
 import { registerBuiltinIanaZone } from "../impl/subdayCount.js";
 import Zone from "../zone.js";
 
@@ -37,7 +37,15 @@ function hackyOffset(dtf, date) {
   const formatted = dtf.format(date).replace(/\u200E/g, ""),
     parsed = /(\d+)\/(\d+)\/(\d+) (AD|BC),? (\d+):(\d+):(\d+)/.exec(formatted),
     [, fMonth, fDay, fYear, fadOrBc, fHour, fMinute, fSecond] = parsed;
-  return [fYear, fMonth, fDay, fadOrBc, fHour, fMinute, fSecond];
+  return [
+    parseInt(fYear, 10),
+    parseInt(fMonth, 10),
+    parseInt(fDay, 10),
+    fadOrBc,
+    parseInt(fHour, 10),
+    parseInt(fMinute, 10),
+    parseInt(fSecond, 10),
+  ];
 }
 
 function partsOffset(dtf, date) {
@@ -230,20 +238,15 @@ export default class IANAZone extends Zone {
     // because we're using hour12 and https://bugs.chromium.org/p/chromium/issues/detail?id=1025564&can=2&q=%2224%3A00%22%20datetimeformat
     const adjustedHour = hour === 24 ? 0 : hour;
 
-    const asUTC = objToLocalTS({
-      year,
-      month,
-      day,
-      hour: adjustedHour,
-      minute,
-      second,
-      millisecond: 0,
-    });
+    const asUTC =
+      daysFromCivil(year, month, day) * 86400000 +
+      ((adjustedHour * 60 + minute) * 60 + second) * 1000;
 
     let asTS = +date;
     const over = asTS % 1000;
     asTS -= over >= 0 ? over : 1000 + over;
-    return (asUTC - asTS) / (60 * 1000);
+    const offset = (asUTC - asTS) / (60 * 1000);
+    return offset === 0 ? 0 : offset;
   }
 
   /**

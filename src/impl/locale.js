@@ -1199,6 +1199,8 @@ export default class Locale {
       this.locale === other.locale &&
       this.numberingSystem === other.numberingSystem &&
       this.outputCalendar === other.outputCalendar &&
+      Boolean(this.explicitNumberingSystem) === Boolean(other.explicitNumberingSystem) &&
+      Boolean(this.explicitOutputCalendar) === Boolean(other.explicitOutputCalendar) &&
       weekSettingsEqual(this.weekSettings, other.weekSettings)
     );
   }

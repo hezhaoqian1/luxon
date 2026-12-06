@@ -204,8 +204,8 @@ describe("Implicit non-Latin locale dual-script parsing and strict-mode guardrai
           expect(faNuParsedNative.toISODate()).toBe("2024-05-14");
           expect(faNuParsedAscii.toISODate()).toBe("2024-05-14");
 
-          // Public DateTime#equals & DateTime#numberingSystem remain unchanged:
-          // implicit vs explicit numberingSystem with identical public locale/numberingSystem/outputCalendar are equal
+          // Public DateTime#numberingSystem remains unchanged, while DateTime#equals distinguishes
+          // implicit vs explicit numberingSystem (they diverge on subsequent setLocale/reconfigure)
           const dtImplicitCa = DateTime.fromFormat(arabDate, "yyyy-MM-dd", {
             locale: "ar-EG-u-ca-gregory",
             zone: "UTC",
@@ -229,7 +229,7 @@ describe("Implicit non-Latin locale dual-script parsing and strict-mode guardrai
           expect(dtPlainAr.numberingSystem).toBe(null);
 
           expect(dtImplicitCa.equals(dtImplicitCaAscii)).toBe(true);
-          expect(dtImplicitCa.equals(dtExplicitSameProps)).toBe(true);
+          expect(dtImplicitCa.equals(dtExplicitSameProps)).toBe(false);
           expect(dtImplicitCa.equals(dtExplicitNuTag)).toBe(false);
 
           // Malformed / POSIX locales must not throw RangeError

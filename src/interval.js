@@ -1044,12 +1044,11 @@ export default class Interval {
     }
 
     const partMs = (+this.e - +this.s) / numberOfParts,
-      fracMs = Number.isInteger(+this.s) ? 0 : +this.s - +plusNoThrow(this.s, 0),
       results = [];
     let { s } = this;
 
     for (let i = 1; i < numberOfParts; i++) {
-      const next = plusNoThrow(this.s, { milliseconds: fracMs + partMs * i });
+      const next = plusNoThrow(this.s, { milliseconds: partMs * i });
       if (!next.isValid || +next <= +s || +next >= +this.e) {
         return [];
       }

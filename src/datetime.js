@@ -285,29 +285,27 @@ function adjustTime(inst, dur) {
           matrix: dur.matrix,
         }).as("milliseconds");
 
-  let oPre = inst.o;
-  let baseC = inst.c;
-
-  if (inst.zone.type === "system") {
-    if (!hasCalendarShift) {
-      if (millisToAdd === 0) {
+  if (!hasCalendarShift) {
+    if (millisToAdd === 0) {
+      if (inst.zone.type === "system") {
         const liveO = inst.zone.offset(inst.ts);
         if (Number.isNaN(liveO)) {
           return { ts: NaN, o: NaN, wasHole: false };
         }
-        return { ts: normalizeSubdayTs(inst.ts, liveO), o: liveO, wasHole: false };
+        return { ts: inst.ts, o: liveO, wasHole: false };
       }
-      const baseTs = Number.isInteger(inst.ts)
-        ? inst.ts + 0
-        : normalizeSubdayTs(
-            inst.ts,
-            ((o) => (Number.isNaN(o) ? inst.o : o))(inst.zone.offset(inst.ts))
-          );
-      const ts = baseTs + millisToAdd;
-      const o = inst.zone.offset(ts);
-      return { ts, o, wasHole: false };
+      return { ts: inst.ts, o: inst.o, wasHole: false };
     }
+    const ts = inst.ts + millisToAdd;
+    // that could have changed the offset by going over a DST, but we want to keep the ts the same
+    const o = inst.zone.offset(ts);
+    return { ts, o, wasHole: false };
+  }
 
+  let oPre = inst.o;
+  let baseC = inst.c;
+
+  if (inst.zone.type === "system") {
     const liveO = inst.zone.offset(inst.ts);
     if (liveO !== inst.o) {
       if (Number.isNaN(liveO)) {
@@ -333,6 +331,21 @@ function adjustTime(inst, dur) {
     localTS = objToLocalTS(c);
 
   let [ts, o, wasHole] = fixOffset(localTS, oPre, inst.zone);
+
+  if (Number.isFinite(ts) && !Number.isInteger(inst.ts)) {
+    const localBase = inst.ts + oPre * 60000;
+    const subMs = localBase - Math.trunc(localBase);
+    if (subMs !== 0) {
+      ts += subMs;
+      if (millisToAdd === 0) {
+        const nextO = inst.zone.offset(ts);
+        if (wasHole && nextO !== o) {
+          wasHole = false;
+        }
+        o = nextO;
+      }
+    }
+  }
 
   if (millisToAdd !== 0) {
     ts += millisToAdd;

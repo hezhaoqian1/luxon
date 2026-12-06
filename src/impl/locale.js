@@ -1118,7 +1118,11 @@ export default class Locale {
   extractWithIntl(dt, intl, intlOpts, field) {
     const df = new PolyDateFormatter(dt, intl, intlOpts, this.locale),
       results = df.formatToParts(),
-      matching = results.find((m) => m.type.toLowerCase() === field);
+      matching =
+        results.find((m) => m.type.toLowerCase() === field) ||
+        (field === "year" &&
+          (results.find((m) => m.type.toLowerCase() === "relatedyear") ||
+            results.find((m) => m.type.toLowerCase() === "yearname")));
     return matching ? matching.value : null;
   }
 

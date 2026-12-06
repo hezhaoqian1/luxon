@@ -62,6 +62,7 @@ import {
   safeZoneOffset,
   isBuiltinTzdbZone,
   isBuiltinIanaZone,
+  isDefaultSystemIanaName,
   sameEffectiveZone,
 } from "./impl/subdayCount.js";
 
@@ -705,10 +706,12 @@ function toISOTime(
   }
 
   if (extendedZone) {
+    const z = isDefaultSystemIanaName(o.zone) ? resolveIntlDateTime(o).zone : o.zone;
     const zoneName =
-      o.zone.type === "fixed" && (o.o % 60 !== 0 || o.o < -720 || o.o > 840)
-        ? o.zone.formatOffset(o.ts, "short")
-        : o.zone.ianaName;
+      (z.type === "fixed" && (o.o % 60 !== 0 || o.o < -720 || o.o > 840)) ||
+      (z !== o.zone && z.type === "snapshot")
+        ? z.formatOffset(o.ts, "short")
+        : z.ianaName;
     c += "[" + zoneName + "]";
   }
   return c;

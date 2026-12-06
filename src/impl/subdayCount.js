@@ -21,6 +21,8 @@ const builtinSystemInstances = new WeakSet();
 let defaultSystemFormatOffset = null;
 let defaultSystemOffsetName = null;
 let defaultSystemOffsetFn = null;
+let defaultSystemNameGetter = null;
+let defaultZoneIanaNameGetter = null;
 
 export function registerBuiltinIanaZone(zone, proto) {
   if (Object.getPrototypeOf(zone) === proto) {
@@ -28,7 +30,13 @@ export function registerBuiltinIanaZone(zone, proto) {
   }
 }
 
-export function registerSystemZoneDefaults(offsetFn, formatOffsetFn, offsetNameFn) {
+export function registerSystemZoneDefaults(
+  offsetFn,
+  formatOffsetFn,
+  offsetNameFn,
+  nameGetter,
+  ianaNameGetter
+) {
   if (defaultSystemOffsetFn === null && typeof offsetFn === "function") {
     defaultSystemOffsetFn = offsetFn;
   }
@@ -37,6 +45,12 @@ export function registerSystemZoneDefaults(offsetFn, formatOffsetFn, offsetNameF
   }
   if (defaultSystemOffsetName === null && typeof offsetNameFn === "function") {
     defaultSystemOffsetName = offsetNameFn;
+  }
+  if (defaultSystemNameGetter === null && typeof nameGetter === "function") {
+    defaultSystemNameGetter = nameGetter;
+  }
+  if (defaultZoneIanaNameGetter === null && typeof ianaNameGetter === "function") {
+    defaultZoneIanaNameGetter = ianaNameGetter;
   }
 }
 
@@ -84,6 +98,36 @@ export function isDefaultSystemOffsetName(zone) {
     defaultSystemOffsetName !== null &&
     zone.offsetName === defaultSystemOffsetName
   );
+}
+
+export function isDefaultSystemZoneName(zone) {
+  if (
+    !builtinSystemInstances.has(zone) ||
+    defaultSystemNameGetter === null ||
+    Object.prototype.hasOwnProperty.call(zone, "name")
+  ) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(zone);
+  const desc = proto ? Object.getOwnPropertyDescriptor(proto, "name") : null;
+  return Boolean(desc && desc.get === defaultSystemNameGetter);
+}
+
+export function isDefaultSystemIanaName(zone) {
+  if (
+    !isDefaultSystemZoneName(zone) ||
+    defaultZoneIanaNameGetter === null ||
+    Object.prototype.hasOwnProperty.call(zone, "ianaName")
+  ) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(zone);
+  if (!proto || Object.prototype.hasOwnProperty.call(proto, "ianaName")) {
+    return false;
+  }
+  const baseProto = Object.getPrototypeOf(proto);
+  const desc = baseProto ? Object.getOwnPropertyDescriptor(baseProto, "ianaName") : null;
+  return Boolean(desc && desc.get === defaultZoneIanaNameGetter);
 }
 
 export function defaultSystemOffset(ts) {

@@ -87,8 +87,12 @@ export default class SystemZone extends Zone {
 const defaultSystemOffsetFn = SystemZone.prototype.offset;
 const defaultSystemFormatOffset = SystemZone.prototype.formatOffset;
 const defaultSystemOffsetName = SystemZone.prototype.offsetName;
+const defaultSystemNameDesc = Object.getOwnPropertyDescriptor(SystemZone.prototype, "name");
+const defaultZoneIanaNameDesc = Object.getOwnPropertyDescriptor(Zone.prototype, "ianaName");
 registerSystemZoneDefaults(
   defaultSystemOffsetFn,
   defaultSystemFormatOffset,
-  defaultSystemOffsetName
+  defaultSystemOffsetName,
+  defaultSystemNameDesc ? defaultSystemNameDesc.get : null,
+  defaultZoneIanaNameDesc ? defaultZoneIanaNameDesc.get : null
 );

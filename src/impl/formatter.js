@@ -8,6 +8,7 @@ import {
   defaultSystemOffset,
   isDefaultSystemFormatOffset,
   isDefaultSystemOffsetName,
+  isDefaultSystemZoneName,
 } from "./subdayCount.js";
 
 class SnapshotOffsetZone extends Zone {
@@ -668,7 +669,7 @@ export default class Formatter {
           // zone
           case "z":
             // like America/New_York
-            return dt.zoneName;
+            return isDefaultSystemZoneName(dt.zone) ? getIntlDt().zoneName : dt.zoneName;
           // meridiems
           case "a":
             return meridiem();

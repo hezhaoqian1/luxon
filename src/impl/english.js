@@ -121,7 +121,7 @@ export function monthForDateTime(dt, length) {
 }
 
 export function eraForDateTime(dt, length) {
-  return eras(length)[dt.year < 0 ? 0 : 1];
+  return eras(length)[dt.year <= 0 ? 0 : 1];
 }
 
 const singularRelativeUnits = {

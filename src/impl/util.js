@@ -70,10 +70,13 @@ export function bestBy(arr, by, compare) {
     const pair = [by(next), next];
     if (!best) {
       return pair;
-    } else if (compare(best[0], pair[0]) === best[0]) {
-      return best;
     } else {
-      return pair;
+      const compared = compare(best[0], pair[0]);
+      if (compared === best[0] || (Number.isNaN(compared) && Number.isNaN(best[0]))) {
+        return best;
+      } else {
+        return pair;
+      }
     }
   }, null)[1];
 }

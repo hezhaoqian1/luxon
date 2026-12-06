@@ -39,32 +39,114 @@ function stripInsensitivities(s, turkicCase = false) {
   return turkicCase ? cleaned.toLocaleLowerCase("tr") : cleaned.toLowerCase();
 }
 
+function buildOneOf(entries, loc) {
+  const turkicCase = isTurkicLocale(loc && loc.locale);
+  const lookupDefault = new Map();
+  const lookupLoc = turkicCase ? new Map() : null;
+  const seenRegex = new Set();
+  const deduped = [];
+
+  for (let i = 0; i < entries.length; i++) {
+    const { raw, value } = entries[i];
+    if (!raw) {
+      continue;
+    }
+    const defaultKey = stripInsensitivities(raw, false);
+    const locKey = turkicCase ? stripInsensitivities(raw, true) : null;
+    const existingDefault = lookupDefault.get(defaultKey);
+    const existingLoc = turkicCase ? lookupLoc.get(locKey) : undefined;
+
+    if (existingDefault === undefined) {
+      lookupDefault.set(defaultKey, value);
+    }
+    if (turkicCase && existingLoc === undefined) {
+      lookupLoc.set(locKey, value);
+    }
+
+    const mapsHere = turkicCase
+      ? existingLoc === undefined || existingLoc === value
+      : existingDefault === undefined || existingDefault === value;
+    if (mapsHere) {
+      const re = fixListRegex(raw, turkicCase);
+      if (!seenRegex.has(re)) {
+        seenRegex.add(re);
+        deduped.push({
+          raw,
+          re,
+          strippedLen: (turkicCase ? locKey : defaultKey).length,
+        });
+      }
+    }
+  }
+
+  deduped.sort((a, b) => b.strippedLen - a.strippedLen || b.raw.length - a.raw.length);
+
+  return {
+    regex: RegExp(deduped.map((item) => item.re).join("|")),
+    deser: ([s]) => {
+      if (lookupLoc) {
+        const valLoc = lookupLoc.get(stripInsensitivities(s, true));
+        if (valLoc !== undefined) {
+          return valLoc;
+        }
+      }
+      const val = lookupDefault.get(stripInsensitivities(s, false));
+      return val === undefined ? NaN : val;
+    },
+    rejectNaN: true,
+  };
+}
+
 function oneOf(strings, startIndex, loc) {
   if (strings === null) {
     return null;
-  } else {
-    const turkicCase = isTurkicLocale(loc && loc.locale);
-    const strippedDefault = strings.map((s) => stripInsensitivities(s, false));
-    const strippedLoc = turkicCase ? strings.map((s) => stripInsensitivities(s, true)) : null;
-    const lenSource = strippedLoc || strippedDefault;
-    const sorted = strings
-      .map((s, idx) => ({ raw: s, strippedLen: lenSource[idx].length }))
-      .sort((a, b) => b.strippedLen - a.strippedLen || b.raw.length - a.raw.length);
-    return {
-      regex: RegExp(sorted.map((item) => fixListRegex(item.raw, turkicCase)).join("|")),
-      deser: ([s]) => {
-        if (strippedLoc) {
-          const idxLoc = strippedLoc.indexOf(stripInsensitivities(s, true));
-          if (idxLoc !== -1) {
-            return idxLoc + startIndex;
-          }
-        }
-        const idx = strippedDefault.indexOf(stripInsensitivities(s, false));
-        return idx === -1 ? NaN : idx + startIndex;
-      },
-      rejectNaN: true,
-    };
   }
+  return buildOneOf(
+    strings.map((raw, idx) => ({ raw, value: idx + startIndex })),
+    loc
+  );
+}
+
+function monthFormatOneOf(loc, length) {
+  const primary = loc.months(length, true);
+  if (primary === null) {
+    return null;
+  }
+  const withYear =
+    typeof loc.monthsFormatWithYear === "function" ? loc.monthsFormatWithYear(length) : null;
+  if (!withYear || withYear.length !== primary.length) {
+    return oneOf(primary, 1, loc);
+  }
+  const turkicCase = isTurkicLocale(loc && loc.locale);
+  let hasAlternate = false;
+  for (let i = 0; i < primary.length; i++) {
+    if (
+      withYear[i] &&
+      (!primary[i] ||
+        stripInsensitivities(withYear[i], turkicCase) !==
+          stripInsensitivities(primary[i], turkicCase) ||
+        stripInsensitivities(withYear[i], false) !== stripInsensitivities(primary[i], false) ||
+        fixListRegex(withYear[i], turkicCase) !== fixListRegex(primary[i], turkicCase))
+    ) {
+      hasAlternate = true;
+      break;
+    }
+  }
+  if (!hasAlternate) {
+    return oneOf(primary, 1, loc);
+  }
+  const entries = [];
+  for (let i = 0; i < primary.length; i++) {
+    if (primary[i]) {
+      entries.push({ raw: primary[i], value: i + 1 });
+    }
+  }
+  for (let i = 0; i < withYear.length; i++) {
+    if (withYear[i]) {
+      entries.push({ raw: withYear[i], value: i + 1 });
+    }
+  }
+  return buildOneOf(entries, loc);
 }
 
 function offset(regex, groups) {
@@ -183,9 +265,9 @@ function unitForToken(token, loc) {
         case "MM":
           return intUnit(two);
         case "MMM":
-          return oneOf(loc.months("short", true), 1, loc);
+          return monthFormatOneOf(loc, "short");
         case "MMMM":
-          return oneOf(loc.months("long", true), 1, loc);
+          return monthFormatOneOf(loc, "long");
         case "L":
           return intUnit(oneOrTwo);
         case "LL":

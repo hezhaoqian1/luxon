@@ -1005,6 +1005,34 @@ export default class Locale {
     });
   }
 
+  monthsFormatWithYear(length) {
+    if (this.listingMode() !== "intl") {
+      return null;
+    }
+    const intlLower = this.intl.toLowerCase();
+    if (intlLower === "ja" || intlLower.startsWith("ja-")) {
+      return null;
+    }
+    if (!this.monthsCache.formatWithYear) {
+      this.monthsCache.formatWithYear = {};
+    }
+    if (!this.monthsCache.formatWithYear[length]) {
+      const intl = { year: "numeric", month: length, day: "numeric" };
+      const hasExplicitCalendar = Boolean(
+        this.outputCalendar && this.explicitOutputCalendar !== false
+      );
+      const monthsIntl = !hasExplicitCalendar ? this.gregorianIntl() : this.intl;
+      const calendar = !hasExplicitCalendar
+        ? "gregory"
+        : resolveCalendarForMonths(this.outputCalendar, monthsIntl);
+      this.monthsCache.formatWithYear[length] = mapMonths(
+        (dt) => this.extractWithIntl(dt, monthsIntl, intl, "month"),
+        calendar
+      );
+    }
+    return this.monthsCache.formatWithYear[length];
+  }
+
   weekdays(length, format = false) {
     return listStuff(this, length, English.weekdays, () => {
       const formatStr = format ? "format" : "standalone";

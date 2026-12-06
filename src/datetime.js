@@ -320,6 +320,20 @@ function adjustTime(inst, dur) {
     }
   }
 
+  let subMs = 0;
+  if (!Number.isInteger(inst.ts)) {
+    const localBase = inst.ts + oPre * 60000;
+    if (Number.isFinite(localBase)) {
+      const floorLocal = Math.floor(localBase);
+      subMs = localBase - floorLocal;
+      if (subMs >= 1) {
+        subMs = 0;
+      } else if (subMs !== 0 && localBase < 0) {
+        baseC = tsToObj(floorLocal, 0);
+      }
+    }
+  }
+
   const year = baseC.year + intYears,
     month = baseC.month + intMonths,
     c = {
@@ -332,18 +346,14 @@ function adjustTime(inst, dur) {
 
   let [ts, o, wasHole] = fixOffset(localTS, oPre, inst.zone);
 
-  if (Number.isFinite(ts) && !Number.isInteger(inst.ts)) {
-    const localBase = inst.ts + oPre * 60000;
-    const subMs = localBase - Math.trunc(localBase);
-    if (subMs !== 0) {
-      ts += subMs;
-      if (millisToAdd === 0) {
-        const nextO = inst.zone.offset(ts);
-        if (wasHole && nextO !== o) {
-          wasHole = false;
-        }
-        o = nextO;
+  if (Number.isFinite(ts) && subMs !== 0) {
+    ts += subMs;
+    if (millisToAdd === 0) {
+      const nextO = inst.zone.offset(ts);
+      if (wasHole && nextO !== o) {
+        wasHole = false;
       }
+      o = nextO;
     }
   }
 

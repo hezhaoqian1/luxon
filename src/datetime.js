@@ -4026,7 +4026,9 @@ export default class DateTime {
       });
 
     if (
-      !localeToUse.equals(formatParser.locale) ||
+      localeToUse.locale !== formatParser.locale.locale ||
+      localeToUse.numberingSystem !== formatParser.locale.numberingSystem ||
+      localeToUse.outputCalendar !== formatParser.locale.outputCalendar ||
       localeToUse.explicitNumberingSystem !== formatParser.locale.explicitNumberingSystem ||
       localeToUse.explicitOutputCalendar !== formatParser.locale.explicitOutputCalendar
     ) {

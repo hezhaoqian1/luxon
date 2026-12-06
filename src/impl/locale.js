@@ -782,6 +782,24 @@ const fallbackWeekSettings = {
   weekend: [6, 7],
 };
 
+function weekSettingsEqual(a, b) {
+  if (a === b) return true;
+  if (a == null || b == null) return a == null && b == null;
+  if (
+    a.firstDay !== b.firstDay ||
+    a.minimalDays !== b.minimalDays ||
+    a.weekend.length !== b.weekend.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.weekend.length; i++) {
+    if (a.weekend[i] !== b.weekend[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * @private
  */
@@ -869,7 +887,7 @@ export default class Locale {
       explicitOutputCalendar !== undefined
         ? explicitOutputCalendar || hasUnicodeKey(parsedLocale, "ca")
         : Boolean(outputCalendar || hasUnicodeKey(parsedLocale, "ca"));
-    this.weekSettings = weekSettings;
+    this.weekSettings = weekSettings || null;
     this.intl = intlConfigString(this.locale, this.numberingSystem, this.outputCalendar);
 
     this.weekdaysCache = { format: {}, standalone: {} };
@@ -1176,7 +1194,8 @@ export default class Locale {
     return (
       this.locale === other.locale &&
       this.numberingSystem === other.numberingSystem &&
-      this.outputCalendar === other.outputCalendar
+      this.outputCalendar === other.outputCalendar &&
+      weekSettingsEqual(this.weekSettings, other.weekSettings)
     );
   }
 

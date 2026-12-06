@@ -553,13 +553,14 @@ export default class Formatter {
         return dt.zone.formatOffset(dt.ts, opts.format);
       },
       formatOffsetName = (format) => {
+        const locale = this.loc.offsetNameLocale();
         if (isDefaultSystemOffsetName(dt.zone)) {
           const target = getIntlDt();
           if (target !== dt) {
-            return target.zone.offsetName(dt.ts, { format, locale: this.loc.locale });
+            return target.zone.offsetName(dt.ts, { format, locale });
           }
         }
-        return dt.zone.offsetName(dt.ts, { format, locale: this.loc.locale });
+        return dt.zone.offsetName(dt.ts, { format, locale });
       },
       meridiem = () =>
         knownEnglish

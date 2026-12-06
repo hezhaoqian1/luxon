@@ -1136,8 +1136,17 @@ export default class Locale {
     return new PolyNumberFormatter(this.intl, opts.forceSimple || this.fastNumbers, opts);
   }
 
+  offsetNameLocale() {
+    if (!this.numberingSystem) {
+      return this.locale;
+    }
+    return this.outputCalendar
+      ? intlConfigString(this.locale, this.numberingSystem, null)
+      : this.intl;
+  }
+
   dtFormatter(dt, intlOpts = {}) {
-    return new PolyDateFormatter(dt, this.intl, intlOpts, this.locale);
+    return new PolyDateFormatter(dt, this.intl, intlOpts, this.offsetNameLocale());
   }
 
   relFormatter(opts = {}) {

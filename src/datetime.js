@@ -3014,7 +3014,7 @@ export default class DateTime {
     if (this.isValid) {
       return this.zone.offsetName(this.ts, {
         format: "short",
-        locale: this.locale,
+        locale: this.loc.offsetNameLocale(),
       });
     } else {
       return null;
@@ -3030,7 +3030,7 @@ export default class DateTime {
     if (this.isValid) {
       return this.zone.offsetName(this.ts, {
         format: "long",
-        locale: this.locale,
+        locale: this.loc.offsetNameLocale(),
       });
     } else {
       return null;

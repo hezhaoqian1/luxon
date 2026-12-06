@@ -3500,7 +3500,16 @@ export default class DateTime {
    * @return {string}
    */
   toISOWeekDate() {
-    return toTechFormat(this, "kkkk-'W'WW-c");
+    if (!this.isValid) {
+      return null;
+    }
+    const { weekYear, weekNumber, weekday } = possiblyCachedWeekData(this);
+    const longFormat = weekYear > 9999 || weekYear < 0;
+    let c = "";
+    if (longFormat && weekYear >= 0) c += "+";
+    c += padStart(weekYear, longFormat ? 6 : 4);
+    c += `-W${padStart(weekNumber)}-${weekday}`;
+    return c;
   }
 
   /**

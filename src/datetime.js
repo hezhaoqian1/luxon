@@ -63,6 +63,7 @@ import {
   isBuiltinTzdbZone,
   isBuiltinIanaZone,
   isDefaultSystemIanaName,
+  isDefaultSystemOffsetName,
   sameEffectiveZone,
 } from "./impl/subdayCount.js";
 
@@ -3015,7 +3016,10 @@ export default class DateTime {
    */
   get offsetNameShort() {
     if (this.isValid) {
-      return this.zone.offsetName(this.ts, {
+      const zone = isDefaultSystemOffsetName(this.zone)
+        ? resolveIntlDateTime(this).zone
+        : this.zone;
+      return zone.offsetName(this.ts, {
         format: "short",
         locale: this.loc.offsetNameLocale(),
       });
@@ -3031,7 +3035,10 @@ export default class DateTime {
    */
   get offsetNameLong() {
     if (this.isValid) {
-      return this.zone.offsetName(this.ts, {
+      const zone = isDefaultSystemOffsetName(this.zone)
+        ? resolveIntlDateTime(this).zone
+        : this.zone;
+      return zone.offsetName(this.ts, {
         format: "long",
         locale: this.loc.offsetNameLocale(),
       });

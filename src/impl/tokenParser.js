@@ -22,6 +22,7 @@ function isTurkicLocale(locale) {
 
 function fixListRegex(s, turkicCase = false) {
   let re = s
+    .replace(/[\\^$*+?()[\]{}|]/g, "\\$&") // escape regex metacharacters
     .replace(/\./g, "\\.?") // make dots optional and also make them literal
     .replace(/\s/g, "\\s"); // make all whitespace literals into any-whitespace-here markers
   if (turkicCase) {

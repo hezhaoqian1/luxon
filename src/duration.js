@@ -835,7 +835,11 @@ export default class Duration {
     if (!this.isValid) return this;
 
     const dur = Duration.fromDurationLike(duration);
-    if (!dur.isValid) return dur;
+    if (!dur.isValid) {
+      return dur.invalid instanceof Invalid
+        ? Duration.invalid(dur.invalid)
+        : Duration.invalid(dur.invalidReason || "invalid duration", dur.invalidExplanation);
+    }
 
     const result = {};
 
@@ -857,7 +861,11 @@ export default class Duration {
     if (!this.isValid) return this;
 
     const dur = Duration.fromDurationLike(duration);
-    if (!dur.isValid) return dur;
+    if (!dur.isValid) {
+      return dur.invalid instanceof Invalid
+        ? Duration.invalid(dur.invalid)
+        : Duration.invalid(dur.invalidReason || "invalid duration", dur.invalidExplanation);
+    }
     return this.plus(dur.negate());
   }
 

@@ -1124,7 +1124,11 @@ export default class Interval {
   intersection(other) {
     if (!this.isValid) return this;
     if (!Interval.isInterval(other)) return Interval.invalid("missing or invalid interval");
-    if (!other.isValid) return other;
+    if (!other.isValid) {
+      return other.invalid instanceof Invalid
+        ? Interval.invalid(other.invalid)
+        : Interval.invalid(other.invalidReason || "invalid interval", other.invalidExplanation);
+    }
     const s = this.s > other.s ? this.s : other.s,
       e = this.e < other.e ? this.e : other.e;
 
@@ -1144,7 +1148,11 @@ export default class Interval {
   union(other) {
     if (!this.isValid) return this;
     if (!Interval.isInterval(other)) return Interval.invalid("missing or invalid interval");
-    if (!other.isValid) return other;
+    if (!other.isValid) {
+      return other.invalid instanceof Invalid
+        ? Interval.invalid(other.invalid)
+        : Interval.invalid(other.invalidReason || "invalid interval", other.invalidExplanation);
+    }
     const s = this.s < other.s ? this.s : other.s,
       e = this.e > other.e ? this.e : other.e;
     return Interval.fromDateTimes(s, e);

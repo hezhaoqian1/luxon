@@ -1,7 +1,9 @@
 /* global test expect describe */
 
+import vm from "vm";
 import { Duration, Settings } from "../../src/luxon";
-import { InvalidArgumentError } from "../../src/errors";
+import { InvalidArgumentError, InvalidDurationError } from "../../src/errors";
+import Invalid from "../../src/impl/invalid";
 
 const NOW_SAMPLES = {
   winter: Date.UTC(2026, 0, 15, 12, 0, 0),
@@ -34,9 +36,42 @@ function withThrowOnInvalid(val, fn) {
   }
 }
 
+function makeCrossRealmInvalidDuration(reason, explanation = null) {
+  return vm.runInNewContext(
+    `
+    class Invalid {
+      constructor(r, e) {
+        this.reason = r;
+        this.explanation = e;
+      }
+      toMessage() {
+        return this.explanation ? this.reason + ": " + this.explanation : this.reason;
+      }
+    }
+    class Duration {
+      constructor(invalid) {
+        this.invalid = invalid;
+        this.isLuxonDuration = true;
+      }
+      get isValid() {
+        return this.invalid === null;
+      }
+      get invalidReason() {
+        return this.invalid ? this.invalid.reason : null;
+      }
+      get invalidExplanation() {
+        return this.invalid ? this.invalid.explanation : null;
+      }
+    }
+    new Duration(new Invalid(reason, explanation));
+    `,
+    { reason, explanation }
+  );
+}
+
 describe("Duration#plus and Duration#minus invalid operand propagation", () => {
   for (const [season, nowTs] of Object.entries(NOW_SAMPLES)) {
-    test(`valid.plus(invalid) and valid.minus(invalid) return the invalid Duration under both throwOnInvalid modes (${season})`, () => {
+    test(`valid.plus(invalid) and valid.minus(invalid) honor Settings.throwOnInvalid while invalid receivers stay non-throwing (${season})`, () => {
       withFrozenNow(nowTs, () => {
         let inv;
         let invOther;
@@ -53,15 +88,29 @@ describe("Duration#plus and Duration#minus invalid operand propagation", () => {
 
             for (const op of ["plus", "minus"]) {
               for (const invalidRhs of [inv, invOther, invFromIso]) {
-                let resRhs;
-                expect(() => {
-                  resRhs = valid[op](invalidRhs);
-                }).not.toThrow();
-                expect(resRhs).toBe(invalidRhs);
-                expect(Duration.isDuration(resRhs)).toBe(true);
-                expect(resRhs.isValid).toBe(false);
-                expect(resRhs.invalidReason).toBe(invalidRhs.invalidReason);
-                expect(resRhs.invalidExplanation).toBe(invalidRhs.invalidExplanation);
+                if (throwMode) {
+                  let caught = null;
+                  try {
+                    valid[op](invalidRhs);
+                  } catch (err) {
+                    caught = err;
+                  }
+                  expect(caught).toBeInstanceOf(InvalidDurationError);
+                  expect(caught.message).toContain(invalidRhs.invalidReason);
+                  if (invalidRhs.invalidExplanation) {
+                    expect(caught.message).toContain(invalidRhs.invalidExplanation);
+                  }
+                } else {
+                  let resRhs;
+                  expect(() => {
+                    resRhs = valid[op](invalidRhs);
+                  }).not.toThrow();
+                  expect(Duration.isDuration(resRhs)).toBe(true);
+                  expect(resRhs.isValid).toBe(false);
+                  expect(resRhs.invalid).toBe(invalidRhs.invalid);
+                  expect(resRhs.invalidReason).toBe(invalidRhs.invalidReason);
+                  expect(resRhs.invalidExplanation).toBe(invalidRhs.invalidExplanation);
+                }
               }
 
               // Invalid receiver with valid rhs returns receiver without throwing
@@ -90,4 +139,63 @@ describe("Duration#plus and Duration#minus invalid operand propagation", () => {
       });
     });
   }
+
+  test("valid.plus(invalid) and valid.minus(invalid) preserve string reason and explanation for cross-realm Duration operands", () => {
+    const valid = Duration.fromObject({ hours: 2, minutes: 30 });
+    const cases = [
+      {
+        rhs: makeCrossRealmInvalidDuration("bad-cross-rhs", "cross-realm explanation"),
+        expectedReason: "bad-cross-rhs",
+        expectedExplanation: "cross-realm explanation",
+      },
+      {
+        rhs: makeCrossRealmInvalidDuration("bad-cross-no-expl"),
+        expectedReason: "bad-cross-no-expl",
+        expectedExplanation: null,
+      },
+      {
+        rhs: makeCrossRealmInvalidDuration("", null),
+        expectedReason: "invalid duration",
+        expectedExplanation: null,
+      },
+    ];
+
+    for (const { rhs, expectedReason, expectedExplanation } of cases) {
+      expect(rhs).not.toBeInstanceOf(Object);
+      expect(rhs).not.toBeInstanceOf(Duration);
+      expect(rhs.invalid).not.toBeInstanceOf(Invalid);
+      expect(Duration.isDuration(rhs)).toBe(true);
+      expect(rhs.isValid).toBe(false);
+
+      withThrowOnInvalid(false, () => {
+        for (const op of ["plus", "minus"]) {
+          const res = valid[op](rhs);
+          expect(res).toBeInstanceOf(Duration);
+          expect(Duration.isDuration(res)).toBe(true);
+          expect(res.isValid).toBe(false);
+          expect(res.invalid).toBeInstanceOf(Invalid);
+          expect(typeof res.invalidReason).toBe("string");
+          expect(res.invalidReason).toBe(expectedReason);
+          expect(res.invalidExplanation).toBe(expectedExplanation);
+        }
+      });
+
+      withThrowOnInvalid(true, () => {
+        for (const op of ["plus", "minus"]) {
+          let caught = null;
+          try {
+            valid[op](rhs);
+          } catch (err) {
+            caught = err;
+          }
+          expect(caught).toBeInstanceOf(InvalidDurationError);
+          expect(caught.message).toContain(expectedReason);
+          expect(caught.message).not.toContain("[object Object]");
+          if (expectedExplanation) {
+            expect(caught.message).toContain(expectedExplanation);
+          }
+        }
+      });
+    }
+  });
 });

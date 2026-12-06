@@ -325,16 +325,30 @@ export default class Formatter {
     for (let i = 0; i < fmt.length; i++) {
       const c = fmt.charAt(i);
       if (c === "'") {
-        // turn '' into a literal signal quote instead of just skipping the empty literal
-        if (currentFull.length > 0 || bracketed) {
-          splits.push({
-            literal: bracketed || /^\s+$/.test(currentFull),
-            val: currentFull === "" ? "'" : currentFull,
-          });
+        // turn '' into a literal single quote both inside and outside quoted literals
+        if (fmt.charAt(i + 1) === "'") {
+          if (bracketed) {
+            currentFull += "'";
+          } else {
+            if (currentFull.length > 0) {
+              splits.push({ literal: /^\s+$/.test(currentFull), val: currentFull });
+            }
+            splits.push({ literal: true, val: "'" });
+            current = null;
+            currentFull = "";
+          }
+          i++;
+        } else {
+          if (currentFull.length > 0) {
+            splits.push({
+              literal: bracketed || /^\s+$/.test(currentFull),
+              val: currentFull,
+            });
+          }
+          current = null;
+          currentFull = "";
+          bracketed = !bracketed;
         }
-        current = null;
-        currentFull = "";
-        bracketed = !bracketed;
       } else if (bracketed) {
         currentFull += c;
       } else if (c === current) {

@@ -2,7 +2,7 @@ import Duration from "./duration.js";
 import Interval from "./interval.js";
 import Settings from "./settings.js";
 import Info from "./info.js";
-import Formatter from "./impl/formatter.js";
+import Formatter, { resolveIntlDateTime } from "./impl/formatter.js";
 import FixedOffsetZone from "./zones/fixedOffsetZone.js";
 import Locale from "./impl/locale.js";
 import {
@@ -2891,10 +2891,11 @@ export default class DateTime {
       this.loc.explicitOutputCalendar !== false &&
       this.loc.outputCalendar !== "gregory"
     ) {
+      const target = resolveIntlDateTime(this);
       const intlLower = this.loc.intl.toLowerCase();
       return intlLower === "ja" || intlLower.startsWith("ja-")
-        ? this.loc.dtFormatter(this, { month: "short" }).format()
-        : this.loc.extract(this, { month: "short" }, "month");
+        ? this.loc.dtFormatter(target, { month: "short" }).format()
+        : this.loc.extract(target, { month: "short" }, "month");
     }
     return Info.months("short", { locObj: this.loc })[this.month - 1];
   }
@@ -2914,10 +2915,11 @@ export default class DateTime {
       this.loc.explicitOutputCalendar !== false &&
       this.loc.outputCalendar !== "gregory"
     ) {
+      const target = resolveIntlDateTime(this);
       const intlLower = this.loc.intl.toLowerCase();
       return intlLower === "ja" || intlLower.startsWith("ja-")
-        ? this.loc.dtFormatter(this, { month: "long" }).format()
-        : this.loc.extract(this, { month: "long" }, "month");
+        ? this.loc.dtFormatter(target, { month: "long" }).format()
+        : this.loc.extract(target, { month: "long" }, "month");
     }
     return Info.months("long", { locObj: this.loc })[this.month - 1];
   }

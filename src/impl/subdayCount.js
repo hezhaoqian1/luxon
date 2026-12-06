@@ -19,6 +19,8 @@ const canonicalZoneCache = new Map();
 const builtinIanaInstances = new WeakSet();
 const builtinSystemInstances = new WeakSet();
 let defaultSystemFormatOffset = null;
+let defaultSystemOffsetName = null;
+let defaultSystemOffsetFn = null;
 
 export function registerBuiltinIanaZone(zone, proto) {
   if (Object.getPrototypeOf(zone) === proto) {
@@ -26,11 +28,26 @@ export function registerBuiltinIanaZone(zone, proto) {
   }
 }
 
-export function registerBuiltinSystemZone(zone, proto, formatOffsetFn) {
+export function registerSystemZoneDefaults(offsetFn, formatOffsetFn, offsetNameFn) {
+  if (defaultSystemOffsetFn === null && typeof offsetFn === "function") {
+    defaultSystemOffsetFn = offsetFn;
+  }
+  if (defaultSystemFormatOffset === null && typeof formatOffsetFn === "function") {
+    defaultSystemFormatOffset = formatOffsetFn;
+  }
+  if (defaultSystemOffsetName === null && typeof offsetNameFn === "function") {
+    defaultSystemOffsetName = offsetNameFn;
+  }
+}
+
+export function registerBuiltinSystemZone(zone, proto, formatOffsetFn, offsetNameFn) {
   if (Object.getPrototypeOf(zone) === proto) {
     builtinSystemInstances.add(zone);
     if (defaultSystemFormatOffset === null && typeof formatOffsetFn === "function") {
       defaultSystemFormatOffset = formatOffsetFn;
+    }
+    if (defaultSystemOffsetName === null && typeof offsetNameFn === "function") {
+      defaultSystemOffsetName = offsetNameFn;
     }
   }
 }
@@ -59,6 +76,18 @@ export function isDefaultSystemFormatOffset(zone) {
     defaultSystemFormatOffset !== null &&
     zone.formatOffset === defaultSystemFormatOffset
   );
+}
+
+export function isDefaultSystemOffsetName(zone) {
+  return (
+    builtinSystemInstances.has(zone) &&
+    defaultSystemOffsetName !== null &&
+    zone.offsetName === defaultSystemOffsetName
+  );
+}
+
+export function defaultSystemOffset(ts) {
+  return defaultSystemOffsetFn !== null ? defaultSystemOffsetFn(ts) : NaN;
 }
 
 function getPeriodicCacheKey(zone, zoneKind, unitMs) {

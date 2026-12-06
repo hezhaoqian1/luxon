@@ -3,7 +3,66 @@ import * as Formats from "./formats.js";
 import { formatOffset as formatOffsetValue, padStart } from "./util.js";
 import { gregorianToWeek } from "./conversions.js";
 import IANAZone from "../zones/IANAZone.js";
-import { isDefaultSystemFormatOffset } from "./subdayCount.js";
+import Zone from "../zone.js";
+import {
+  defaultSystemOffset,
+  isDefaultSystemFormatOffset,
+  isDefaultSystemOffsetName,
+} from "./subdayCount.js";
+
+class SnapshotOffsetZone extends Zone {
+  constructor(offset) {
+    super();
+    this._offset = offset === 0 ? 0 : offset;
+  }
+
+  get type() {
+    return "snapshot";
+  }
+
+  get name() {
+    return this._offset === 0 ? "UTC" : `UTC${formatOffsetValue(this._offset, "narrow")}`;
+  }
+
+  get isUniversal() {
+    return true;
+  }
+
+  get isValid() {
+    return true;
+  }
+
+  offset() {
+    return this._offset;
+  }
+
+  offsetName() {
+    return this.name;
+  }
+
+  formatOffset(ts, format) {
+    return formatOffsetValue(this._offset, format);
+  }
+
+  equals(otherZone) {
+    return otherZone === this;
+  }
+}
+
+export function resolveIntlDateTime(dt) {
+  if (
+    !dt.isValid ||
+    dt.zone.type !== "system" ||
+    !Number.isFinite(dt.o) ||
+    dt.o === defaultSystemOffset(dt.ts)
+  ) {
+    return dt;
+  }
+  if (Number.isInteger(dt.o) && dt.o > -1440 && dt.o < 1440) {
+    return dt.toUTC(dt.o);
+  }
+  return dt.setZone(new SnapshotOffsetZone(dt.o));
+}
 
 const RANGE_SEP_SAMPLE_START = new Date(Date.UTC(2024, 5, 15, 10, 30, 0));
 const RANGE_SEP_SAMPLE_END = new Date(Date.UTC(2025, 6, 16, 14, 45, 0));
@@ -451,14 +510,21 @@ export default class Formatter {
 
   formatDateTimeFromString(dt, fmt) {
     let localWeekData = null;
-    const knownEnglish = this.loc.listingMode() === "en",
+    let intlDt = null;
+    const getIntlDt = () => {
+        if (intlDt === null) {
+          intlDt = resolveIntlDateTime(dt);
+        }
+        return intlDt;
+      },
+      knownEnglish = this.loc.listingMode() === "en",
       useDateTimeFormatter =
         this.loc.outputCalendar &&
         this.loc.explicitOutputCalendar !== false &&
         this.loc.outputCalendar !== "gregory",
       intlLower = this.loc.intl.toLowerCase(),
       isJapanese = intlLower === "ja" || intlLower.startsWith("ja-"),
-      string = (opts, extract) => this.loc.extract(dt, opts, extract),
+      string = (opts, extract) => this.loc.extract(getIntlDt(), opts, extract),
       formatOffset = (opts) => {
         if (dt.isOffsetFixed && dt.offset === 0 && opts.allowZ) {
           return "Z";
@@ -472,6 +538,15 @@ export default class Formatter {
 
         return dt.zone.formatOffset(dt.ts, opts.format);
       },
+      formatOffsetName = (format) => {
+        if (isDefaultSystemOffsetName(dt.zone)) {
+          const target = getIntlDt();
+          if (target !== dt) {
+            return target.zone.offsetName(dt.ts, { format, locale: this.loc.locale });
+          }
+        }
+        return dt.zone.offsetName(dt.ts, { format, locale: this.loc.locale });
+      },
       meridiem = () =>
         knownEnglish
           ? English.meridiemForDateTime(dt)
@@ -480,11 +555,11 @@ export default class Formatter {
         knownEnglish
           ? English.monthForDateTime(dt, length)
           : isJapanese && (length === "short" || length === "long")
-          ? this.loc.dtFormatter(dt, { month: length }).format()
+          ? this.loc.dtFormatter(getIntlDt(), { month: length }).format()
           : useDateTimeFormatter
           ? string(standalone ? { month: length } : { month: length, day: "numeric" }, "month")
           : this.loc.extractWithIntl(
-              dt,
+              getIntlDt(),
               this.loc.gregorianIntl(),
               standalone ? { month: length } : { month: length, day: "numeric" },
               "month"
@@ -501,7 +576,7 @@ export default class Formatter {
       maybeMacro = (token) => {
         const formatOpts = Formatter.macroTokenToFormatOpts(token);
         if (formatOpts) {
-          return this.formatWithSystemDefault(dt, formatOpts);
+          return this.formatWithSystemDefault(getIntlDt(), formatOpts);
         } else {
           return token;
         }
@@ -511,7 +586,12 @@ export default class Formatter {
           ? English.eraForDateTime(dt, length)
           : useDateTimeFormatter
           ? string({ era: length }, "era") || ""
-          : this.loc.extractWithIntl(dt, this.loc.gregorianIntl(), { era: length }, "era") || "",
+          : this.loc.extractWithIntl(
+              getIntlDt(),
+              this.loc.gregorianIntl(),
+              { era: length },
+              "era"
+            ) || "",
       localWeek = () => {
         if (localWeekData === null) {
           localWeekData = dt.isValid
@@ -566,10 +646,10 @@ export default class Formatter {
             return formatOffset({ format: "techie", allowZ: this.opts.allowZ });
           case "ZZZZ":
             // like EST
-            return dt.zone.offsetName(dt.ts, { format: "short", locale: this.loc.locale });
+            return formatOffsetName("short");
           case "ZZZZZ":
             // like Eastern Standard Time
-            return dt.zone.offsetName(dt.ts, { format: "long", locale: this.loc.locale });
+            return formatOffsetName("long");
           // zone
           case "z":
             // like America/New_York

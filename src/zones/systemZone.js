@@ -1,5 +1,5 @@
 import { daysFromCivil, formatOffset, parseZoneInfo } from "../impl/util.js";
-import { registerBuiltinSystemZone } from "../impl/subdayCount.js";
+import { registerBuiltinSystemZone, registerSystemZoneDefaults } from "../impl/subdayCount.js";
 import Zone from "../zone.js";
 
 let singleton = null;
@@ -11,7 +11,12 @@ let singleton = null;
 export default class SystemZone extends Zone {
   constructor() {
     super();
-    registerBuiltinSystemZone(this, SystemZone.prototype, defaultSystemFormatOffset);
+    registerBuiltinSystemZone(
+      this,
+      SystemZone.prototype,
+      defaultSystemFormatOffset,
+      defaultSystemOffsetName
+    );
   }
   /**
    * Get a singleton instance of the local zone
@@ -79,4 +84,11 @@ export default class SystemZone extends Zone {
   }
 }
 
+const defaultSystemOffsetFn = SystemZone.prototype.offset;
 const defaultSystemFormatOffset = SystemZone.prototype.formatOffset;
+const defaultSystemOffsetName = SystemZone.prototype.offsetName;
+registerSystemZoneDefaults(
+  defaultSystemOffsetFn,
+  defaultSystemFormatOffset,
+  defaultSystemOffsetName
+);

@@ -2312,9 +2312,19 @@ export default class DateTime {
     if (!isNumber(seconds)) {
       throw new InvalidArgumentError("fromSeconds requires a numerical input");
     } else {
+      const raw = seconds * 1000;
+      const rounded = Math.round(raw);
+      let ts = raw;
+      if (Number.isFinite(rounded)) {
+        if (rounded / 1000 === seconds) {
+          ts = rounded + 0;
+        } else if (rounded - raw === 0.5 && (rounded - 1) / 1000 === seconds) {
+          ts = rounded - 1 + 0;
+        }
+      }
       return returnOrInvalid(
         new DateTime({
-          ts: seconds * 1000,
+          ts,
           zone: normalizeZone(options.zone, Settings.defaultZone),
           loc: Locale.fromObject(options),
         })

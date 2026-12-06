@@ -1,6 +1,7 @@
 import * as English from "./english.js";
 import * as Formats from "./formats.js";
 import { formatOffset as formatOffsetValue, padStart } from "./util.js";
+import { gregorianToWeek } from "./conversions.js";
 import IANAZone from "../zones/IANAZone.js";
 import { isDefaultSystemFormatOffset } from "./subdayCount.js";
 
@@ -449,6 +450,7 @@ export default class Formatter {
   }
 
   formatDateTimeFromString(dt, fmt) {
+    let localWeekData = null;
     const knownEnglish = this.loc.listingMode() === "en",
       useDateTimeFormatter =
         this.loc.outputCalendar &&
@@ -510,6 +512,14 @@ export default class Formatter {
           : useDateTimeFormatter
           ? string({ era: length }, "era") || ""
           : this.loc.extractWithIntl(dt, this.loc.gregorianIntl(), { era: length }, "era") || "",
+      localWeek = () => {
+        if (localWeekData === null) {
+          localWeekData = dt.isValid
+            ? gregorianToWeek(dt.c, this.loc.getMinDaysInFirstWeek(), this.loc.getStartOfWeek())
+            : { weekYear: NaN, weekNumber: NaN };
+        }
+        return localWeekData;
+      },
       tokenToString = (token) => {
         // Where possible: https://cldr.unicode.org/translation/date-time/date-time-symbols
         switch (token) {
@@ -675,13 +685,13 @@ export default class Formatter {
           case "WW":
             return this.num(dt.weekNumber, 2);
           case "n":
-            return this.num(dt.localWeekNumber);
+            return this.num(localWeek().weekNumber);
           case "nn":
-            return this.num(dt.localWeekNumber, 2);
+            return this.num(localWeek().weekNumber, 2);
           case "ii":
-            return this.num(dt.localWeekYear.toString().slice(-2), 2);
+            return this.num(localWeek().weekYear.toString().slice(-2), 2);
           case "iiii":
-            return this.num(dt.localWeekYear, 4);
+            return this.num(localWeek().weekYear, 4);
           case "o":
             return this.num(dt.ordinal);
           case "ooo":

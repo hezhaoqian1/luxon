@@ -763,6 +763,14 @@ function normalizeUnit(unit) {
   return normalized;
 }
 
+function normalizeISOPrecision(unit) {
+  const normalized = normalizeUnit(unit);
+  if (orderedUnits.indexOf(normalized) === -1) {
+    throw new InvalidUnitError(unit);
+  }
+  return normalized;
+}
+
 function normalizeUnitWithLocalWeeks(unit) {
   switch (unit.toLowerCase()) {
     case "localweekday":
@@ -3438,7 +3446,7 @@ export default class DateTime {
       return null;
     }
 
-    precision = normalizeUnit(precision);
+    precision = normalizeISOPrecision(precision);
     const ext = format === "extended";
 
     let c = toISODate(this, ext, precision);
@@ -3469,7 +3477,7 @@ export default class DateTime {
     if (!this.isValid) {
       return null;
     }
-    return toISODate(this, format === "extended", normalizeUnit(precision));
+    return toISODate(this, format === "extended", normalizeISOPrecision(precision));
   }
 
   /**
@@ -3511,7 +3519,7 @@ export default class DateTime {
       return null;
     }
 
-    precision = normalizeUnit(precision);
+    precision = normalizeISOPrecision(precision);
     let c = includePrefix && orderedUnits.indexOf(precision) >= 3 ? "T" : "";
     return (
       c +

@@ -3133,6 +3133,7 @@ export default class DateTime {
    * @return {Object}
    */
   resolvedLocaleOptions(opts = {}) {
+    if (!this.isValid) return {};
     const { locale, numberingSystem, calendar } = Formatter.create(
       this.loc.clone(opts),
       opts

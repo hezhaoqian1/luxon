@@ -537,8 +537,6 @@ export default class Formatter {
         this.loc.outputCalendar &&
         this.loc.explicitOutputCalendar !== false &&
         this.loc.outputCalendar !== "gregory",
-      intlLower = this.loc.intl.toLowerCase(),
-      isJapanese = intlLower === "ja" || intlLower.startsWith("ja-"),
       string = (opts, extract) => this.loc.extract(getIntlDt(), opts, extract),
       formatOffset = (opts) => {
         if (dt.isOffsetFixed && dt.offset === 0 && opts.allowZ) {
@@ -570,7 +568,7 @@ export default class Formatter {
       month = (length, standalone) =>
         knownEnglish
           ? English.monthForDateTime(dt, length)
-          : isJapanese
+          : this.loc.usesWholeMonthFormat(length)
           ? this.loc.dtFormatter(getIntlDt(), { month: length }).format()
           : useDateTimeFormatter
           ? string(standalone ? { month: length } : { month: length, day: "numeric" }, "month")

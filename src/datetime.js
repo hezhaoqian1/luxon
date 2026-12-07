@@ -2948,8 +2948,7 @@ export default class DateTime {
       this.loc.outputCalendar !== "gregory"
     ) {
       const target = resolveIntlDateTime(this);
-      const intlLower = this.loc.intl.toLowerCase();
-      return intlLower === "ja" || intlLower.startsWith("ja-")
+      return this.loc.usesWholeMonthFormat("short")
         ? this.loc.dtFormatter(target, { month: "short" }).format()
         : this.loc.extract(target, { month: "short" }, "month");
     }
@@ -2972,8 +2971,7 @@ export default class DateTime {
       this.loc.outputCalendar !== "gregory"
     ) {
       const target = resolveIntlDateTime(this);
-      const intlLower = this.loc.intl.toLowerCase();
-      return intlLower === "ja" || intlLower.startsWith("ja-")
+      return this.loc.usesWholeMonthFormat("long")
         ? this.loc.dtFormatter(target, { month: "long" }).format()
         : this.loc.extract(target, { month: "long" }, "month");
     }

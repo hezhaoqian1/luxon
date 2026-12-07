@@ -814,6 +814,28 @@ function weekSettingsEqual(a, b) {
   return true;
 }
 
+function isJapaneseLocale(intl) {
+  const c0 = intl.charCodeAt(0);
+  if (c0 !== 106 && c0 !== 74) {
+    return false;
+  }
+  const lower = intl.toLowerCase();
+  return lower === "ja" || lower.startsWith("ja-");
+}
+
+function isSingaporeChineseLocale(intl) {
+  const c0 = intl.charCodeAt(0);
+  if (c0 !== 122 && c0 !== 90 && c0 !== 99 && c0 !== 67) {
+    return false;
+  }
+  const lower = intl.toLowerCase();
+  if (!lower.startsWith("zh-") && !lower.startsWith("cmn-")) {
+    return false;
+  }
+  const subtags = lower.split("-");
+  return subtags[1] === "sg" || (subtags[1] === "hans" && subtags[2] === "sg");
+}
+
 /**
  * @private
  */
@@ -1010,13 +1032,25 @@ export default class Locale {
     return this.clone({ ...alts, defaultToEN: false });
   }
 
+  usesWholeMonthFormat(length) {
+    if (isJapaneseLocale(this.intl)) {
+      return true;
+    }
+    if (
+      (length === undefined || length === "long" || length === "short" || length === "narrow") &&
+      isSingaporeChineseLocale(this.intl)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   months(length, format = false) {
     return listStuff(this, length, English.months, () => {
-      // Workaround for "ja" locale: formatToParts does not label all parts of the month
-      // as "month" and for this locale there is no difference between "format" and "non-format".
-      // As such, just use format() instead of formatToParts() and take the whole string
-      const intlLower = this.intl.toLowerCase();
-      const monthSpecialCase = intlLower === "ja" || intlLower.startsWith("ja-");
+      // Workaround for locales ("ja", "zh-SG" / "zh-Hans-SG") where formatToParts splits
+      // the trailing "月" into a "literal" part instead of "month", and there is no
+      // difference between "format" and "standalone". Use format() to keep the whole string.
+      const monthSpecialCase = this.usesWholeMonthFormat(length);
       format &= !monthSpecialCase;
       const intl = format ? { month: length, day: "numeric" } : { month: length },
         formatStr = format ? "format" : "standalone";
@@ -1041,8 +1075,7 @@ export default class Locale {
     if (this.listingMode() !== "intl") {
       return null;
     }
-    const intlLower = this.intl.toLowerCase();
-    if (intlLower === "ja" || intlLower.startsWith("ja-")) {
+    if (this.usesWholeMonthFormat(length)) {
       return null;
     }
     if (!this.monthsCache.formatWithYear) {

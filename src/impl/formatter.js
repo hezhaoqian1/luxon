@@ -570,7 +570,7 @@ export default class Formatter {
       month = (length, standalone) =>
         knownEnglish
           ? English.monthForDateTime(dt, length)
-          : isJapanese && (length === "short" || length === "long")
+          : isJapanese
           ? this.loc.dtFormatter(getIntlDt(), { month: length }).format()
           : useDateTimeFormatter
           ? string(standalone ? { month: length } : { month: length, day: "numeric" }, "month")

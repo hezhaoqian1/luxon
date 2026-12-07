@@ -45,7 +45,7 @@ export default class SystemZone extends Zone {
   }
 
   /** @override **/
-  offsetName(ts, { format, locale }) {
+  offsetName(ts, { format, locale } = {}) {
     return parseZoneInfo(ts, format, locale);
   }
 

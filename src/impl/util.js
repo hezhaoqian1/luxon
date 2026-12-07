@@ -300,16 +300,19 @@ export function untruncateYear(year) {
 // PARSING
 
 export function parseZoneInfo(ts, offsetFormat, locale, timeZone = null) {
-  const date = new Date(ts),
-    intlOpts = {
-      timeZoneName: offsetFormat,
-    };
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  const intlOpts = {
+    timeZoneName: offsetFormat,
+  };
 
   if (timeZone) {
     intlOpts.timeZone = timeZone;
   }
 
-  const parsed = new Intl.DateTimeFormat(locale, intlOpts)
+  const parsed = new Intl.DateTimeFormat(locale == null ? undefined : locale, intlOpts)
     .formatToParts(date)
     .find((m) => m.type.toLowerCase() === "timezonename");
   return parsed ? parsed.value : null;
@@ -359,6 +362,9 @@ export function normalizeObject(obj, normalizer) {
  * @ignore
  */
 export function formatOffset(offset, format) {
+  if (!Number.isFinite(offset)) {
+    return "";
+  }
   const hours = Math.trunc(Math.abs(offset / 60)),
     minutes = Math.trunc(Math.abs(offset % 60)),
     sign = offset >= 0 ? "+" : "-";

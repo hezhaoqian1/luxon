@@ -551,6 +551,20 @@ class PolyDateFormatter {
     return this.dtf.format(this.dt.toJSDate());
   }
 
+  offsetNameLocale() {
+    if (this.resolvedOffsetLocale === undefined) {
+      let locale = this.locale;
+      if (locale && this.opts && this.opts.numberingSystem !== undefined) {
+        const resolvedNs = this.dtf.resolvedOptions().numberingSystem;
+        if (resolvedNs) {
+          locale = intlConfigString(locale, resolvedNs, null);
+        }
+      }
+      this.resolvedOffsetLocale = locale;
+    }
+    return this.resolvedOffsetLocale;
+  }
+
   formatToParts() {
     const parts = this.dtf.formatToParts(this.dt.toJSDate());
     if (this.originalZone) {
@@ -564,7 +578,7 @@ class PolyDateFormatter {
               ? "short"
               : undefined);
           const offsetName = this.originalZone.offsetName(this.originalTs, {
-            locale: this.locale,
+            locale: this.offsetNameLocale(),
             format,
           });
           return {
@@ -641,7 +655,7 @@ class PolyDateFormatter {
             .map((part) =>
               part.type === "timeZoneName"
                 ? this.originalZone.offsetName(ts, {
-                    locale: this.locale,
+                    locale: this.offsetNameLocale(),
                     format,
                   })
                 : part.value
@@ -704,11 +718,11 @@ class PolyDateFormatter {
           (hasSharedTz || hasStartTz || hasEndTz || format)
         ) {
           const startTz = this.originalZone.offsetName(startTs, {
-            locale: this.locale,
+            locale: this.offsetNameLocale(),
             format,
           });
           const endTz = this.originalZone.offsetName(endTs, {
-            locale: this.locale,
+            locale: this.offsetNameLocale(),
             format,
           });
           if (startTz !== endTz) {
@@ -731,7 +745,7 @@ class PolyDateFormatter {
                 ? endTs
                 : startTs;
             return this.originalZone.offsetName(ts, {
-              locale: this.locale,
+              locale: this.offsetNameLocale(),
               format,
             });
           } else {

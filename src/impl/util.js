@@ -299,6 +299,104 @@ export function untruncateYear(year) {
 
 // PARSING
 
+const UNICODE_EXT_TYPE_RE = /^[a-z0-9]{3,8}(?:-[a-z0-9]{3,8})*$/;
+
+function extractUnicodeKeyValue(localeStr, targetKey) {
+  if (typeof localeStr !== "string" || localeStr.length < 7) {
+    return null;
+  }
+  const len = localeStr.length;
+  const c0 = localeStr.charCodeAt(0);
+  if ((c0 === 120 || c0 === 88) && localeStr.charCodeAt(1) === 45) {
+    return null;
+  }
+  let hasDashU = false;
+  for (let i = 1; i < len - 2; i++) {
+    if (localeStr.charCodeAt(i) === 45 && localeStr.charCodeAt(i + 2) === 45) {
+      const c = localeStr.charCodeAt(i + 1);
+      if (c === 120 || c === 88) {
+        return null;
+      }
+      if (c === 117 || c === 85) {
+        hasDashU = true;
+        break;
+      }
+    }
+  }
+  if (!hasDashU) {
+    return null;
+  }
+
+  const subtags = localeStr.split("-");
+  let uIdx = -1;
+  for (let i = 1; i < subtags.length; i++) {
+    const lower = subtags[i].toLowerCase();
+    if (lower === "x") {
+      return null;
+    }
+    if (lower === "u") {
+      uIdx = i;
+      break;
+    }
+  }
+  if (uIdx === -1) {
+    return null;
+  }
+
+  let uEnd = uIdx + 1;
+  while (uEnd < subtags.length && subtags[uEnd].length > 1) {
+    uEnd++;
+  }
+
+  let i = uIdx + 1;
+  while (i < uEnd && subtags[i].length > 2) {
+    i++;
+  }
+  while (i < uEnd) {
+    if (subtags[i].length === 2 && subtags[i].toLowerCase() === targetKey) {
+      let next = i + 1;
+      while (next < uEnd && subtags[next].length > 2) {
+        next++;
+      }
+      if (next > i + 1) {
+        const val = subtags
+          .slice(i + 1, next)
+          .join("-")
+          .toLowerCase();
+        return UNICODE_EXT_TYPE_RE.test(val) ? val : null;
+      }
+      return null;
+    }
+    i++;
+    while (i < uEnd && subtags[i].length > 2) {
+      i++;
+    }
+  }
+
+  return null;
+}
+
+export function applyUnicodeIntlOpts(locString, opts, includeCalendar = false) {
+  const needCa = includeCalendar && (!opts || opts.calendar === undefined);
+  const needNu = !opts || opts.numberingSystem === undefined;
+  if (!needCa && !needNu) {
+    return opts;
+  }
+  const ca = needCa ? extractUnicodeKeyValue(locString, "ca") : null;
+  const nu = needNu ? extractUnicodeKeyValue(locString, "nu") : null;
+  if (!ca && !nu) {
+    return opts;
+  }
+  const next = opts ? { ...opts } : {};
+  if (ca) {
+    next.calendar = ca;
+  }
+  if (nu) {
+    next.numberingSystem = nu;
+  }
+  return next;
+}
+
 export function parseZoneInfo(ts, offsetFormat, locale, timeZone = null) {
   const date = new Date(ts);
   if (Number.isNaN(date.getTime())) {
@@ -312,7 +410,8 @@ export function parseZoneInfo(ts, offsetFormat, locale, timeZone = null) {
     intlOpts.timeZone = timeZone;
   }
 
-  const parsed = new Intl.DateTimeFormat(locale == null ? undefined : locale, intlOpts)
+  const loc = locale == null ? undefined : locale;
+  const parsed = new Intl.DateTimeFormat(loc, applyUnicodeIntlOpts(loc, intlOpts, false))
     .formatToParts(date)
     .find((m) => m.type.toLowerCase() === "timezonename");
   return parsed ? parsed.value : null;

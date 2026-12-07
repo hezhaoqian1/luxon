@@ -1,4 +1,11 @@
-import { hasLocaleWeekInfo, hasRelative, padStart, roundTo, validateWeekSettings } from "./util.js";
+import {
+  applyUnicodeIntlOpts,
+  hasLocaleWeekInfo,
+  hasRelative,
+  padStart,
+  roundTo,
+  validateWeekSettings,
+} from "./util.js";
 import * as English from "./english.js";
 import Settings from "../settings.js";
 import DateTime from "../datetime.js";
@@ -107,10 +114,11 @@ function getCachedRTF(locString, opts = {}) {
   if (opts.localeMatcher !== undefined) rtfOpts.localeMatcher = opts.localeMatcher;
   if (opts.numeric !== undefined) rtfOpts.numeric = opts.numeric;
   if (opts.style !== undefined) rtfOpts.style = opts.style;
-  const key = JSON.stringify([locString, rtfOpts]);
+  const resolvedOpts = applyUnicodeIntlOpts(locString, rtfOpts, false);
+  const key = JSON.stringify([locString, resolvedOpts]);
   let inf = intlRelCache.get(key);
   if (inf === undefined) {
-    inf = new Intl.RelativeTimeFormat(locString, rtfOpts);
+    inf = new Intl.RelativeTimeFormat(locString, resolvedOpts);
     if (intlRelCache.size >= MAX_INTL_CACHE_SIZE) {
       intlRelCache.clear();
     }
@@ -133,7 +141,10 @@ const intlResolvedOptionsCache = new Map();
 function getCachedIntResolvedOptions(locString) {
   let opts = intlResolvedOptionsCache.get(locString);
   if (opts === undefined) {
-    opts = new Intl.DateTimeFormat(locString).resolvedOptions();
+    opts = new Intl.DateTimeFormat(
+      locString,
+      applyUnicodeIntlOpts(locString, undefined, true)
+    ).resolvedOptions();
     intlResolvedOptionsCache.set(locString, opts);
   }
   return opts;
@@ -184,7 +195,10 @@ function parseLocaleString(localeStr) {
     let options;
     let selectedStr;
     try {
-      options = getCachedDTF(localeStr).resolvedOptions();
+      options = getCachedDTF(
+        localeStr,
+        applyUnicodeIntlOpts(localeStr, undefined, true)
+      ).resolvedOptions();
       selectedStr = localeStr;
     } catch (e) {
       const smaller = localeStr.substring(0, uIndex);
@@ -471,7 +485,7 @@ class PolyNumberFormatter {
     if (!forceSimple || Object.keys(otherOpts).length > 0) {
       const intlOpts = { useGrouping: false, ...opts };
       if (opts.padTo > 0) intlOpts.minimumIntegerDigits = opts.padTo;
-      this.inf = getCachedINF(intl, intlOpts);
+      this.inf = getCachedINF(intl, applyUnicodeIntlOpts(intl, intlOpts, false));
     }
   }
 
@@ -537,7 +551,7 @@ class PolyDateFormatter {
 
     const intlOpts = { ...this.opts };
     intlOpts.timeZone = intlOpts.timeZone || z;
-    this.dtf = getCachedDTF(intl, intlOpts);
+    this.dtf = getCachedDTF(intl, applyUnicodeIntlOpts(intl, intlOpts, true));
   }
 
   format() {
@@ -642,7 +656,14 @@ class PolyDateFormatter {
           }
         }
         const splitDtf = promotedOpts
-          ? getCachedDTF(this.intl, { ...this.opts, ...promotedOpts, timeZone: "UTC" })
+          ? getCachedDTF(
+              this.intl,
+              applyUnicodeIntlOpts(
+                this.intl,
+                { ...this.opts, ...promotedOpts, timeZone: "UTC" },
+                true
+              )
+            )
           : this.dtf;
         const sep =
           typeof getRangeSeparator === "function" ? getRangeSeparator(resolved.locale) : " \u2013 ";

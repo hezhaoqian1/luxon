@@ -843,13 +843,35 @@ function weekSettingsEqual(a, b) {
   return true;
 }
 
+function isCanonicalJapaneseLocale(lower) {
+  return lower === "ja" || lower.startsWith("ja-");
+}
+
 function isJapaneseLocale(intl) {
   const c0 = intl.charCodeAt(0);
   if (c0 !== 106 && c0 !== 74) {
     return false;
   }
   const lower = intl.toLowerCase();
-  return lower === "ja" || lower.startsWith("ja-");
+  if (isCanonicalJapaneseLocale(lower)) {
+    return true;
+  }
+  if (lower !== "jpn" && !lower.startsWith("jpn-")) {
+    return false;
+  }
+  try {
+    return isCanonicalJapaneseLocale(getCachedIntResolvedOptions(intl).locale.toLowerCase());
+  } catch (e) {
+    return false;
+  }
+}
+
+function isCanonicalSingaporeChineseLocale(lower) {
+  if (!lower.startsWith("zh-") && !lower.startsWith("cmn-")) {
+    return false;
+  }
+  const subtags = lower.split("-");
+  return subtags[1] === "sg" || (subtags[1] === "hans" && subtags[2] === "sg");
 }
 
 function isSingaporeChineseLocale(intl) {
@@ -858,11 +880,26 @@ function isSingaporeChineseLocale(intl) {
     return false;
   }
   const lower = intl.toLowerCase();
-  if (!lower.startsWith("zh-") && !lower.startsWith("cmn-")) {
+  const isZhOrCmn = lower.startsWith("zh-") || lower.startsWith("cmn-");
+  const isAliasLang = !isZhOrCmn && (lower.startsWith("zho-") || lower.startsWith("chi-"));
+  if (!isZhOrCmn && !isAliasLang) {
     return false;
   }
   const subtags = lower.split("-");
-  return subtags[1] === "sg" || (subtags[1] === "hans" && subtags[2] === "sg");
+  const region = subtags[1] === "hans" ? subtags[2] : subtags[1];
+  if (region !== "sg" && region !== "702") {
+    return false;
+  }
+  if (isZhOrCmn && region === "sg") {
+    return true;
+  }
+  try {
+    return isCanonicalSingaporeChineseLocale(
+      getCachedIntResolvedOptions(intl).locale.toLowerCase()
+    );
+  } catch (e) {
+    return false;
+  }
 }
 
 /**
@@ -1199,6 +1236,19 @@ export default class Locale {
         (field === "year" &&
           (results.find((m) => m.type.toLowerCase() === "relatedyear") ||
             results.find((m) => m.type.toLowerCase() === "yearname")));
+    if (
+      matching &&
+      field === "month" &&
+      !intlOpts.day &&
+      !intlOpts.year &&
+      (intlOpts.month === "long" || intlOpts.month === "short" || intlOpts.month === "narrow") &&
+      results.length === 2 &&
+      results[0] === matching &&
+      results[1].type === "literal" &&
+      results[1].value === "月"
+    ) {
+      return matching.value + results[1].value;
+    }
     return matching ? matching.value : null;
   }
 

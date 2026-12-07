@@ -773,21 +773,25 @@ export default class Duration {
         let val = this.values[unit];
         if (convertUnit) {
           const val2 = this.values[convertUnit];
-          if (val2) {
-            val = (val ?? 0) + val2 * this.matrix[convertUnit][unit];
+          if (!isUndefined(val2)) {
+            const conv =
+              this.matrix && this.matrix[convertUnit] && isNumber(this.matrix[convertUnit][unit])
+                ? this.matrix[convertUnit][unit]
+                : casualMatrix[convertUnit][unit];
+            val = (isUndefined(val) ? 0 : val) + val2 * conv;
           }
         }
         if (isUndefined(val) || (val === 0 && !showZeros)) {
           return null;
         }
         return this.loc
-          .numberFormatter({ style: "unit", unitDisplay: "long", ...opts, unit: unit.slice(0, -1) })
-          .format(val);
+          .numberFormatter({ unitDisplay: "long", ...opts, style: "unit", unit: unit.slice(0, -1) })
+          .format(val === 0 ? 0 : val);
       })
       .filter((n) => n);
 
     return this.loc
-      .listFormatter({ type: "conjunction", style: opts.listStyle || "narrow", ...opts })
+      .listFormatter({ type: "conjunction", ...opts, style: opts.listStyle || "narrow" })
       .format(l);
   }
 

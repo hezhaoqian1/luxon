@@ -3455,9 +3455,18 @@ export default class DateTime {
    *                                   //=> ]
    */
   toLocaleParts(opts = {}) {
-    return this.isValid
-      ? Formatter.create(this.loc.clone(opts), opts).formatDateTimeParts(this)
-      : [];
+    if (!this.isValid) {
+      return [];
+    }
+    const loc =
+      opts && (opts.locale != null || opts.outputCalendar != null || opts.weekSettings != null)
+        ? this.loc.clone({
+            locale: opts.locale,
+            outputCalendar: opts.outputCalendar,
+            weekSettings: opts.weekSettings,
+          })
+        : this.loc;
+    return Formatter.create(loc, opts).formatDateTimeParts(this);
   }
 
   /**

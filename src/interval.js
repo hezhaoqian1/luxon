@@ -1017,7 +1017,7 @@ export default class Interval {
       consecutiveSkips = 0;
       calendarDipSkips = 0;
       offsetJumpSkips = 0;
-      next = +added > +this.e ? this.e : added;
+      next = +added >= +this.e ? this.e : added;
       results.push(Interval.fromDateTimes(s, next));
       s = next;
       lastIdx = idx;

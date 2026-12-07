@@ -64,7 +64,10 @@ function partsOffset(dtf, date) {
   return filled;
 }
 
+const MAX_IANA_ZONE_CACHE_SIZE = 1024;
+const MAX_INVALID_IANA_ZONE_CACHE_SIZE = 500;
 const ianaZoneCache = new Map();
+const invalidIanaZoneCache = new Map();
 /**
  * A zone identified by an IANA identifier, like America/New_York
  * @implements {Zone}
@@ -76,17 +79,38 @@ export default class IANAZone extends Zone {
    */
   static create(name) {
     let zone = ianaZoneCache.get(name);
-    if (zone === undefined) {
-      zone = new IANAZone(name);
-      if (zone.valid && zone.zoneName !== name) {
+    if (zone !== undefined) {
+      return zone;
+    }
+    zone = invalidIanaZoneCache.get(name);
+    if (zone !== undefined) {
+      return zone;
+    }
+    zone = new IANAZone(name);
+    if (zone.valid) {
+      const hasCanonicalAlias = zone.zoneName !== name;
+      let canonicalCached = false;
+      if (hasCanonicalAlias) {
         const canonical = ianaZoneCache.get(zone.zoneName);
         if (canonical !== undefined) {
           zone = canonical;
-        } else {
-          ianaZoneCache.set(zone.zoneName, zone);
+          canonicalCached = true;
         }
       }
+      const entriesToAdd = hasCanonicalAlias && !canonicalCached ? 2 : 1;
+      if (ianaZoneCache.size + entriesToAdd > MAX_IANA_ZONE_CACHE_SIZE) {
+        ianaZoneCache.clear();
+        canonicalCached = false;
+      }
+      if (hasCanonicalAlias && !canonicalCached) {
+        ianaZoneCache.set(zone.zoneName, zone);
+      }
       ianaZoneCache.set(name, zone);
+    } else {
+      if (invalidIanaZoneCache.size >= MAX_INVALID_IANA_ZONE_CACHE_SIZE) {
+        invalidIanaZoneCache.clear();
+      }
+      invalidIanaZoneCache.set(name, zone);
     }
     return zone;
   }
@@ -97,6 +121,7 @@ export default class IANAZone extends Zone {
    */
   static resetCache() {
     ianaZoneCache.clear();
+    invalidIanaZoneCache.clear();
     dtfCache.clear();
   }
 

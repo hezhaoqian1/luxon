@@ -145,6 +145,9 @@ function getCachedIntResolvedOptions(locString) {
       locString,
       applyUnicodeIntlOpts(locString, undefined, true)
     ).resolvedOptions();
+    if (intlResolvedOptionsCache.size >= MAX_INTL_CACHE_SIZE) {
+      intlResolvedOptionsCache.clear();
+    }
     intlResolvedOptionsCache.set(locString, opts);
   }
   return opts;
@@ -160,6 +163,9 @@ function getCachedWeekInfo(locString) {
     // minimalDays was removed from WeekInfo: https://github.com/tc39/proposal-intl-locale-info/issues/86
     if (!("minimalDays" in data)) {
       data = { ...fallbackWeekSettings, ...data };
+    }
+    if (weekInfoCache.size >= MAX_INTL_CACHE_SIZE) {
+      weekInfoCache.clear();
     }
     weekInfoCache.set(locString, data);
   }

@@ -484,6 +484,7 @@ class PolyNumberFormatter {
 
     if (!forceSimple || Object.keys(otherOpts).length > 0) {
       const intlOpts = { useGrouping: false, ...opts };
+      if (intlOpts.useGrouping === undefined) intlOpts.useGrouping = false;
       if (opts.padTo > 0) intlOpts.minimumIntegerDigits = opts.padTo;
       this.inf = getCachedINF(intl, applyUnicodeIntlOpts(intl, intlOpts, false));
     }

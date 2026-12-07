@@ -784,9 +784,9 @@ export default class Duration {
         if (isUndefined(val) || (val === 0 && !showZeros)) {
           return null;
         }
-        return this.loc
-          .numberFormatter({ unitDisplay: "long", ...opts, style: "unit", unit: unit.slice(0, -1) })
-          .format(val === 0 ? 0 : val);
+        const nfOpts = { unitDisplay: "long", ...opts, style: "unit", unit: unit.slice(0, -1) };
+        if (nfOpts.unitDisplay === undefined) nfOpts.unitDisplay = "long";
+        return this.loc.numberFormatter(nfOpts).format(val === 0 ? 0 : val);
       })
       .filter((n) => n);
 

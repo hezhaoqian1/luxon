@@ -1464,8 +1464,9 @@ export default class Duration {
         }
       }
 
-      // Pass 4a: Single-unit carry from smaller target unit into larger target unit
-      for (let p = 0; p < targetUnits.length - 1; p++) {
+      // Pass 4a: Single-unit carry from smaller target unit into larger target unit (bottom-up
+      // so adjacent carries resolve before higher non-transitive ratios)
+      for (let p = targetUnits.length - 2; p >= 0; p--) {
         const unit = targetUnits[p];
         for (let q = p + 1; q < targetUnits.length; q++) {
           const ak = targetUnits[q];
@@ -1514,7 +1515,9 @@ export default class Duration {
         }
       }
 
-      // Pass 4b: Combined multi-unit tail carry evaluated in lastUnit scale
+      if (changed) continue;
+
+      // Pass 4b: Combined multi-unit tail carry evaluated in lastUnit scale (transitive tails only)
       for (let p = 0; p < targetUnits.length - 2; p++) {
         const unit = targetUnits[p];
         const unitInLast = matrix[unit] && matrix[unit][lastUnit];
@@ -1531,6 +1534,16 @@ export default class Duration {
           if (!Number.isFinite(qVal) || !isValidConversionFactor(qToLast)) {
             validTail = false;
             break;
+          }
+          if (!isAccurate && qVal !== 0) {
+            const unitToQ = matrix[unit] && matrix[unit][qUnit];
+            if (
+              isValidConversionFactor(unitToQ) &&
+              Math.abs(unitToQ * qToLast - unitInLast) > 16 * Number.EPSILON * unitInLast
+            ) {
+              validTail = false;
+              break;
+            }
           }
           const qInLast = scaleMatrixValue(
             isAccurate,

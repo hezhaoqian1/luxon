@@ -654,7 +654,8 @@ function toISOTime(
   extendedZone,
   precision
 ) {
-  let showSeconds = !suppressSeconds || o.c.millisecond !== 0 || o.c.second !== 0,
+  let showSeconds =
+      !suppressSeconds || o.c.second !== 0 || (precision !== "second" && o.c.millisecond !== 0),
     c = "";
   switch (precision) {
     case "day":

@@ -70,6 +70,7 @@ export default class FixedOffsetZone extends Zone {
    * @type {string}
    */
   get name() {
+    if (!this.valid) return String(this.fixed);
     return this.fixed === 0 ? "UTC" : `UTC${formatOffset(this.fixed, "narrow")}`;
   }
 
@@ -80,6 +81,7 @@ export default class FixedOffsetZone extends Zone {
    * @type {string}
    */
   get ianaName() {
+    if (!this.valid) return this.name;
     if (this.fixed === 0) {
       return "Etc/UTC";
     } else {
@@ -94,7 +96,7 @@ export default class FixedOffsetZone extends Zone {
    * @override
    */
   offsetName() {
-    return this.name;
+    return this.valid ? this.name : null;
   }
 
   /**
@@ -106,7 +108,7 @@ export default class FixedOffsetZone extends Zone {
    * @return {string}
    */
   formatOffset(ts, format) {
-    return formatOffset(this.fixed, format);
+    return this.valid ? formatOffset(this.fixed, format) : "";
   }
 
   /**
@@ -127,7 +129,7 @@ export default class FixedOffsetZone extends Zone {
    * @return {number}
    */
   offset() {
-    return this.fixed;
+    return this.valid ? this.fixed : NaN;
   }
 
   /**
@@ -137,7 +139,12 @@ export default class FixedOffsetZone extends Zone {
    * @return {boolean}
    */
   equals(otherZone) {
-    return otherZone.type === "fixed" && otherZone.fixed === this.fixed;
+    return (
+      this.valid &&
+      otherZone.type === "fixed" &&
+      otherZone.isValid &&
+      otherZone.fixed === this.fixed
+    );
   }
 
   /**

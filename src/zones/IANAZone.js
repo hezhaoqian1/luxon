@@ -198,7 +198,8 @@ export default class IANAZone extends Zone {
    * @param {string} opts.locale - What locale to return the offset name in.
    * @return {string}
    */
-  offsetName(ts, { format, locale }) {
+  offsetName(ts, { format, locale } = {}) {
+    if (!this.valid) return null;
     return parseZoneInfo(ts, format, locale, this.name);
   }
 
@@ -211,6 +212,7 @@ export default class IANAZone extends Zone {
    * @return {string}
    */
   formatOffset(ts, format) {
+    if (!this.valid) return "";
     return formatOffset(this.offset(ts), format);
   }
 

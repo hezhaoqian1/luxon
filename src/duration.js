@@ -253,6 +253,52 @@ function isExactScaledInteger(av, factor, converted) {
   return aHi * fHi - converted + aHi * fLo + aLo * fHi + aLo * fLo === 0;
 }
 
+// Exact integer millisecond length of every unit in accurateMatrix.
+const ACCURATE_UNIT_MS = {
+  years: 31556952000,
+  quarters: 7889238000,
+  months: 2629746000,
+  weeks: 604800000,
+  days: 86400000,
+  hours: 3600000,
+  minutes: 60000,
+  seconds: 1000,
+  milliseconds: 1,
+};
+
+function exactAccurateProduct(hiIdx, loIdx, av) {
+  const slot = hiIdx * 9 + loIdx;
+  const den = ACCURATE_RAT_DEN[slot];
+  if (den > 1) {
+    const num = ACCURATE_RAT_NUM[slot];
+    if (Number.isSafeInteger(av) && av % den === 0) {
+      const prod = (av / den) * num;
+      if (Number.isSafeInteger(prod)) {
+        return prod;
+      }
+    } else if (num % 2 === 0 && Number.isSafeInteger(av * 2)) {
+      const av2 = av * 2;
+      if (av2 % den === 0) {
+        const prod = (av2 / den) * (num / 2);
+        if (Number.isSafeInteger(prod)) {
+          return prod;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+function scaleMatrixValue(isAccurate, hiIdx, loIdx, av, factor) {
+  if (isAccurate) {
+    const exact = exactAccurateProduct(hiIdx, loIdx, av);
+    if (exact !== undefined) {
+      return exact;
+    }
+  }
+  return av * factor;
+}
+
 // Exact product test covering both exact IEEE-754 binary64 products (integers & dyadics like 365.25)
 // and exact rational integer multiples in accurateMatrix (e.g. 400y * 365.2425 = 146097d).
 function isExactMatrixProduct(isAccurate, hiIdx, loIdx, av, factor, converted) {
@@ -260,20 +306,94 @@ function isExactMatrixProduct(isAccurate, hiIdx, loIdx, av, factor, converted) {
     return true;
   }
   if (isAccurate && Number.isSafeInteger(converted)) {
-    const slot = hiIdx * 9 + loIdx;
-    const den = ACCURATE_RAT_DEN[slot];
-    if (den > 1) {
-      const num = ACCURATE_RAT_NUM[slot];
-      if (Number.isSafeInteger(av)) {
-        return av % den === 0 && (av / den) * num === converted;
-      }
-      if (num % 2 === 0 && Number.isSafeInteger(av * 2)) {
-        const av2 = av * 2;
-        return av2 % den === 0 && (av2 / den) * (num / 2) === converted;
+    return exactAccurateProduct(hiIdx, loIdx, av) === converted;
+  }
+  return false;
+}
+
+function divideAccurateMs(totalIntMs, fracMs, targetUnits) {
+  const built = {};
+  let remInt = totalIntMs;
+  const lastIdx = targetUnits.length - 1;
+  for (let p = 0; p < lastIdx; p++) {
+    const unit = targetUnits[p];
+    const unitMs = ACCURATE_UNIT_MS[unit];
+    const nextRem = remInt % unitMs;
+    const q = (remInt - nextRem) / unitMs;
+    built[unit] = q === 0 ? 0 : q;
+    remInt = nextRem;
+  }
+  const lastUnit = targetUnits[lastIdx];
+  const lastUnitMs = ACCURATE_UNIT_MS[lastUnit];
+  const lastMs = remInt + fracMs;
+  const lastVal = lastMs / lastUnitMs;
+  if (fracMs !== 0) {
+    const fracSign = Math.sign(fracMs);
+    const bumpedLastMs = remInt + fracSign;
+    if (lastMs === bumpedLastMs || (lastUnitMs > 1 && lastVal === bumpedLastMs / lastUnitMs)) {
+      const bumpedTotal = totalIntMs + fracSign;
+      if (Number.isSafeInteger(bumpedTotal)) {
+        return divideAccurateMs(bumpedTotal, 0, targetUnits);
       }
     }
   }
-  return false;
+  built[lastUnit] = lastVal === 0 ? 0 : lastVal;
+  return built;
+}
+
+function tryShiftAccurateExact(accumulated, targetUnits) {
+  let totalIntMs = 0;
+  let fracMs = 0;
+  for (const k in accumulated) {
+    const av = accumulated[k];
+    if (av === 0) continue;
+    if (!Number.isFinite(av)) {
+      return null;
+    }
+    const unitMs = ACCURATE_UNIT_MS[k];
+    if (!unitMs) {
+      return null;
+    }
+    let term;
+    if (k === "milliseconds") {
+      const intPart = Math.trunc(av);
+      if (!Number.isSafeInteger(intPart)) {
+        return null;
+      }
+      term = intPart;
+      fracMs = av - intPart;
+    } else {
+      term = av * unitMs;
+      if (!isExactScaledInteger(av, unitMs, term)) {
+        return null;
+      }
+    }
+    const nextTotal = totalIntMs + term;
+    if (!Number.isSafeInteger(nextTotal)) {
+      return null;
+    }
+    totalIntMs = nextTotal;
+  }
+
+  if (totalIntMs > 0 && fracMs < 0) {
+    const adj = 1 + fracMs;
+    if (adj === 1) {
+      fracMs = 0;
+    } else {
+      totalIntMs -= 1;
+      fracMs = adj;
+    }
+  } else if (totalIntMs < 0 && fracMs > 0) {
+    const adj = fracMs - 1;
+    if (adj === -1) {
+      fracMs = 0;
+    } else {
+      totalIntMs += 1;
+      fracMs = adj;
+    }
+  }
+
+  return divideAccurateMs(totalIntMs, fracMs, targetUnits);
 }
 
 function snapFloatingPointWithScale(val, scale) {
@@ -991,6 +1111,13 @@ export default class Duration {
     const lastUnit = targetUnits[targetUnits.length - 1];
     const lastOrderIdx = orderedUnits.indexOf(lastUnit);
 
+    if (isAccurate) {
+      const exactBuilt = tryShiftAccurateExact(accumulated, targetUnits);
+      if (exactBuilt) {
+        return clone(this, { values: exactBuilt }, true);
+      }
+    }
+
     // Pass 1: Build up the target units largest to smallest.
     let prevUnit;
     let prevOrderIdx = -1;
@@ -1008,7 +1135,13 @@ export default class Duration {
       if (prevUnit) {
         const factor = matrix[prevUnit] && matrix[prevUnit][k];
         if (isValidConversionFactor(factor)) {
-          const nextTotal = lastUnitTotal * factor;
+          const nextTotal = scaleMatrixValue(
+            isAccurate,
+            prevOrderIdx,
+            kOrderIdx,
+            lastUnitTotal,
+            factor
+          );
           if (
             lastUnitTotalErrScale === 0 &&
             isExactMatrixProduct(
@@ -1058,7 +1191,7 @@ export default class Duration {
           if (kOrderIdx > akOrderIdx) {
             const factor = matrix[ak] && matrix[ak][k];
             if (isValidConversionFactor(factor) && Number.isFinite(av)) {
-              const converted = factor * av;
+              const converted = scaleMatrixValue(isAccurate, akOrderIdx, kOrderIdx, av, factor);
               const nextOwn = own + converted;
               if (Number.isFinite(nextOwn) && twoSumInexact(own, converted, nextOwn)) {
                 ownFracErrScale += Math.abs(own) + Math.abs(converted);
@@ -1074,12 +1207,11 @@ export default class Duration {
             const conv = matrix[k] && matrix[k][ak];
             if (isValidConversionFactor(conv) && Number.isFinite(av)) {
               const toConvert = Math.trunc(av / conv);
-              if (
-                toConvert !== 0 &&
-                Number.isFinite(toConvert) &&
-                Number.isFinite(toConvert * conv)
-              ) {
-                const sub = toConvert * conv;
+              const sub =
+                toConvert !== 0 && Number.isFinite(toConvert)
+                  ? scaleMatrixValue(isAccurate, kOrderIdx, akOrderIdx, toConvert, conv)
+                  : NaN;
+              if (toConvert !== 0 && Number.isFinite(toConvert) && Number.isFinite(sub)) {
                 accumulated[ak] -= sub;
                 const nextOwn = own + toConvert;
                 if (Number.isFinite(nextOwn) && twoSumInexact(own, toConvert, nextOwn)) {
@@ -1205,7 +1337,13 @@ export default class Duration {
         const conv = matrix[higherUnit] && matrix[higherUnit][unit];
         if (isValidConversionFactor(conv)) {
           const toBorrow = Math.ceil(Math.abs(unitValue) / conv) * unitSign;
-          const borrowed = toBorrow * conv;
+          const borrowed = scaleMatrixValue(
+            isAccurate,
+            orderedUnits.indexOf(higherUnit),
+            orderedUnits.indexOf(unit),
+            toBorrow,
+            conv
+          );
           if (Number.isFinite(toBorrow) && Number.isFinite(borrowed)) {
             built[higherUnit] += toBorrow;
             built[unit] -= borrowed;
@@ -1246,7 +1384,13 @@ export default class Duration {
         const smallerUnit = targetUnits[p + 1];
         const conv = matrix[unit] && matrix[unit][smallerUnit];
         if (isValidConversionFactor(conv)) {
-          const pushed = unitValue * conv;
+          const pushed = scaleMatrixValue(
+            isAccurate,
+            orderedUnits.indexOf(unit),
+            orderedUnits.indexOf(smallerUnit),
+            unitValue,
+            conv
+          );
           if (Number.isFinite(pushed)) {
             built[smallerUnit] += pushed;
             built[unit] = 0;
@@ -1329,8 +1473,17 @@ export default class Duration {
           const conv = matrix[unit] && matrix[unit][ak];
           if (!Number.isFinite(av) || !isValidConversionFactor(conv)) continue;
           const toConvert = Math.trunc(av / conv);
-          if (toConvert !== 0 && Number.isFinite(toConvert) && Number.isFinite(toConvert * conv)) {
-            const sub = toConvert * conv;
+          const sub =
+            toConvert !== 0 && Number.isFinite(toConvert)
+              ? scaleMatrixValue(
+                  isAccurate,
+                  orderedUnits.indexOf(unit),
+                  orderedUnits.indexOf(ak),
+                  toConvert,
+                  conv
+                )
+              : NaN;
+          if (toConvert !== 0 && Number.isFinite(toConvert) && Number.isFinite(sub)) {
             const nextAv = av - sub;
             if (nextAv !== av) {
               built[unit] += toConvert;
@@ -1379,7 +1532,13 @@ export default class Duration {
             validTail = false;
             break;
           }
-          const qInLast = qVal * qToLast;
+          const qInLast = scaleMatrixValue(
+            isAccurate,
+            orderedUnits.indexOf(qUnit),
+            lastOrderIdx,
+            qVal,
+            qToLast
+          );
           if (
             !isExactMatrixProduct(
               isAccurate,

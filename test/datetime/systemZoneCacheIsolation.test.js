@@ -499,13 +499,14 @@ describe("SystemZone intlDTCache isolation across runtime process.env.TZ switche
               });
               offsetSpy.mockImplementation(() => -540);
               delete process.env.TZ;
+              const dtFallback = DateTime.fromMillis(CROSS_MONTH_NY_TYO_TS, { locale: "en-US" });
               dtfSpy.mockClear();
 
               // 2a. Unset TZ: changing toTimeString() must produce a distinct fallback key
-              dt.toLocaleString(DateTime.DATETIME_SHORT);
+              dtFallback.toLocaleString(DateTime.DATETIME_SHORT);
               expect(dtfSpy).toHaveBeenCalledTimes(2);
               simulatedJanName = "Korean Standard Time";
-              dt.toLocaleString(DateTime.DATETIME_SHORT);
+              dtFallback.toLocaleString(DateTime.DATETIME_SHORT);
               // Re-probe (3) + new DTF due to distinct fallback key (4)
               expect(dtfSpy).toHaveBeenCalledTimes(4);
 
@@ -513,12 +514,13 @@ describe("SystemZone intlDTCache isolation across runtime process.env.TZ switche
               Settings.resetCaches();
               offsetSpy.mockImplementation(() => 0);
               process.env.TZ = "";
+              const dtZero = DateTime.fromMillis(CROSS_MONTH_NY_TYO_TS, { locale: "en-US" });
               dtfSpy.mockClear();
-              dt.toLocaleString(DateTime.DATETIME_SHORT);
+              dtZero.toLocaleString(DateTime.DATETIME_SHORT);
               expect(dtfSpy).toHaveBeenCalledTimes(2);
 
               delete process.env.TZ;
-              dt.toLocaleString(DateTime.DATETIME_SHORT);
+              dtZero.toLocaleString(DateTime.DATETIME_SHORT);
               // Re-probe (3) + new DTF because envTZ null !== "" (4)
               expect(dtfSpy).toHaveBeenCalledTimes(4);
             }

@@ -393,11 +393,11 @@ export default class Formatter {
   }
 
   formatDateTime(dt, opts) {
-    return this.dtFormatter(dt, opts).format();
+    return this.dtFormatter(resolveIntlDateTime(dt), opts).format();
   }
 
   formatDateTimeParts(dt, opts) {
-    return this.dtFormatter(dt, opts).formatToParts();
+    return this.dtFormatter(resolveIntlDateTime(dt), opts).formatToParts();
   }
 
   formatInterval(interval, opts) {

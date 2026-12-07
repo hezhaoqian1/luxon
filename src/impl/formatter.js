@@ -556,10 +556,10 @@ export default class Formatter {
         if (isDefaultSystemOffsetName(dt.zone)) {
           const target = getIntlDt();
           if (target !== dt) {
-            return target.zone.offsetName(dt.ts, { format, locale });
+            return target.zone.offsetName(dt.ts, { format, locale }) || "";
           }
         }
-        return dt.zone.offsetName(dt.ts, { format, locale });
+        return dt.zone.offsetName(dt.ts, { format, locale }) || "";
       },
       meridiem = () =>
         knownEnglish

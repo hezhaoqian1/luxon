@@ -604,7 +604,7 @@ class PolyDateFormatter {
           });
           return {
             ...part,
-            value: offsetName,
+            value: offsetName || "",
           };
         } else {
           return part;

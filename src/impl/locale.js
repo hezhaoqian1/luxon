@@ -790,6 +790,7 @@ class PolyDateFormatter {
 class PolyRelFormatter {
   constructor(intl, isEnglish, opts) {
     this.opts = { style: "long", ...opts };
+    if (this.opts.style === undefined) this.opts.style = "long";
     if (!isEnglish && hasRelative()) {
       this.rtf = getCachedRTF(intl, opts);
     }

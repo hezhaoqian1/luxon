@@ -564,7 +564,7 @@ export default class Formatter {
       meridiem = () =>
         knownEnglish
           ? English.meridiemForDateTime(dt)
-          : string({ hour: "numeric", hourCycle: "h12" }, "dayperiod"),
+          : string({ hour: "numeric", hourCycle: "h12" }, "dayperiod") || "",
       month = (length, standalone) =>
         knownEnglish
           ? English.monthForDateTime(dt, length)
